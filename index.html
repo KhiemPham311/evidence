@@ -118,7 +118,7 @@ h2 .sub{font-weight:400}
 .ritems{margin:4px 0 8px}.ritem{display:flex;align-items:center;gap:10px;padding:8px 12px;border-top:1px solid var(--line)}.ritem:first-child{border-top:0}.ritem .name{flex:1;color:var(--ink)}
 .ritem input{width:6.5rem;text-align:right}.ritem .mini{display:flex;align-items:center;gap:6px}
 .rtotal{display:flex;flex-direction:column;gap:2px;padding:10px 12px;background:var(--soft);border-radius:8px}.rtotal b{font-size:1.3rem}.rtotal span{color:var(--muted);font-size:.86rem}
-.form .chk{display:flex;flex-direction:row;align-items:center;gap:8px;color:var(--ink);font-weight:500}
+.form .chk,.chk.autow{display:flex;flex-direction:row;align-items:center;gap:8px;color:var(--ink);font-weight:500}.chk.autow{margin:0 0 10px;cursor:pointer}.chk.autow input{width:18px;height:18px}
 #printArea{display:none}
 @media print{
   @page{size:A4;margin:8mm}
@@ -353,7 +353,8 @@ function normalize(d){
   ["students","teachers","courses","expenses","receipts"].forEach(k => { if (!Array.isArray(o[k])) o[k] = []; });
   o.receipts.forEach(r => { if (!r.id) r.id = uid(); ["items","codes","douc","vs"].forEach(k => { if (!Array.isArray(r[k])) r[k] = []; }); });
   ["payments","attendance","work"].forEach(k => { if (!o[k] || typeof o[k] !== "object" || Array.isArray(o[k])) o[k] = {}; });
-  o.students.forEach(s => { if (!Array.isArray(s.courses)) s.courses = []; if (!s.id) s.id = uid(); });
+  o.students.forEach(s => { if (!Array.isArray(s.courses)) s.courses = []; if (!s.id) s.id = uid();
+    ["inactiveFrom","from"].forEach(k => { if (s[k] && !/^\d{4}-\d{2}$/.test(s[k])) s[k] = toYm(s[k]) || ""; }); });
   o.courses.forEach(c => { if (!Array.isArray(c.days)) c.days = c.dow ? [c.dow] : []; if (!c.id) c.id = uid();
     if (!Array.isArray(c.teacherIds)) c.teacherIds = c.teacherId ? [c.teacherId] : []; delete c.teacherId; });
   Object.values(o.attendance).forEach(day => Object.values(day || {}).forEach(r => { if (r && !Array.isArray(r.teacherIds) && r.teacherId !== undefined) { r.teacherIds = r.teacherId ? [r.teacherId] : []; delete r.teacherId; } }));
@@ -398,8 +399,10 @@ function attSids(ym){
 }
 function inMonth(s, ym, att){
   const p = (S.payments[ym]||{})[s.id];
-  if (p && (Number(p.paid) > 0 || num(p.price) !== null)) return true;
+  if (p && Number(p.paid) > 0) return true;
   if ((att || attSids(ym)).has(s.id)) return true;
+  if (!isActive(s) && s.inactiveFrom && ym >= s.inactiveFrom) return false;
+  if (p && num(p.price) !== null) return true;
   if (ym < (s.from || S.settings.startYm || "")) return false;
   if (isActive(s)) return true;
   return !!s.inactiveFrom && ym < s.inactiveFrom;
@@ -415,11 +418,29 @@ function payState(s, ym){
   if (price > 0) return ["bad","Nezaplaceno"];
   return ["idle","Bez ceny"];
 }
+const expYm = e => e.forYm || String(e.date || "").slice(0,7);
+const autoOn = () => S.settings.autoWages !== false;
+function wageRows(ym){
+  const held = lessonsHeld(ym), wh = workHours(ym);
+  const paidOut = tid => S.expenses.filter(e => e.category === "Lektor" && e.teacherId === tid && expYm(e) === ym).reduce((a,e) => a + (Number(e.amount)||0), 0);
+  return [...S.teachers].sort(byName).filter(t => t.active !== false || held.some(x => x.teacherIds.includes(t.id)) || wh[t.id] || paidOut(t.id)).map(t => {
+    const mine = held.filter(x => x.teacherIds.includes(t.id)), fromWork = !!wh[t.id], hrs = fromWork ? wh[t.id] : mine.reduce((a,x) => a + x.hours, 0);
+    return {t, lessons: mine.length, fromWork, hrs, sug: Math.round(hrs * (Number(t.rate)||0)), out: paidOut(t.id)}; });
+}
+function autoWages(ym){
+  if (!autoOn() || ym > todayYm || ym < (S.settings.startYm || "")) return [];
+  return wageRows(ym).filter(r => r.sug > 0 && !r.out).map(r => ({id:`auto:${r.t.id}:${ym}`, auto:true, date:`${ym}-${pad(daysIn(ym))}`, category:"Lektor", teacherId:r.t.id, amount:r.sug, forYm:ym,
+    note:`Výplata za ${ymLabel(ym).toLowerCase()} · ${r.hrs.toLocaleString("cs-CZ")} h × ${kc(r.t.rate)} (automaticky)`}));
+}
+function allExpenses(){
+  const yms = new Set(); let m = S.settings.startYm || todayYm; for (let i = 0; m <= todayYm && i < 120; i++, m = shiftYm(m, 1)) yms.add(m);
+  return [...S.expenses, ...[...yms].flatMap(autoWages)];
+}
 function monthFin(ym){
   const att = attSids(ym), kids = S.students.filter(s => inMonth(s, ym, att));
   let exp = 0, got = 0, cash = 0, bank = 0, debt = 0;
   kids.forEach(s => { const p = priceOf(s,ym), d = paidOf(s,ym), m = payRec(s,ym).method; exp += p; got += d; if (m === "prevod") bank += d; else cash += d; if (d < p) debt++; });
-  const outs = S.expenses.filter(e => (e.date||"").slice(0,7) === ym);
+  const outs = [...S.expenses.filter(e => expYm(e) === ym), ...autoWages(ym)];
   const spent = outs.reduce((a,e) => a + (Number(e.amount)||0), 0);
   return {kids, expected:exp, received:got, cash, bank, debtors:debt, expenses:outs, spent, profit: got - spent};
 }
@@ -889,15 +910,13 @@ function workGrid(ym){
 }
 function wageTable(ym){
   if (!S.teachers.length) return `<div class="sheet"><div class="empty">Zatím žádní učitelé.</div></div>`;
-  const held = lessonsHeld(ym), wh = workHours(ym);
-  const paidOut = tid => S.expenses.filter(e => e.category === "Lektor" && e.teacherId === tid && (e.forYm ? e.forYm === ym : (e.date||"").slice(0,7) === ym)).reduce((a,e) => a + (Number(e.amount)||0), 0);
-  return `<div class="sheet"><div class="row head r-wage"><span>Učitel</span><span class="c-les">Lekcí</span><span class="c-h">Hodin</span><span class="c-rate">Sazba</span><span>Návrh</span><span>Vyplaceno</span><span></span></div>` +
-    [...S.teachers].sort(byName).filter(t => t.active !== false || held.some(x => x.teacherIds.includes(t.id)) || wh[t.id] || paidOut(t.id)).map(t => {
-      const mine = held.filter(x => x.teacherIds.includes(t.id)), fromWork = !!wh[t.id], hrs = fromWork ? wh[t.id] : mine.reduce((a,x) => a + x.hours, 0), sug = Math.round(hrs * (Number(t.rate)||0)), out = paidOut(t.id);
-      return `<div class="row r-wage"><span class="name">${esc(t.name)}</span><span class="num c-les">${mine.length}</span><span class="num c-h">${hrs.toLocaleString("cs-CZ")} h<div class="sub">${hrs ? (fromWork ? "z výkazu" : "z docházky") : ""}</div></span><span class="num c-rate">${Number(t.rate) ? kc(t.rate) : "—"}</span>
-        <span class="money">${Number(t.rate) ? kc(sug) : `<span class="sub">doplň sazbu</span>`}</span><span class="money">${out ? kc(out) : "—"}</span>
-        <span>${sug && !out ? `<button class="btn small" data-wage="${t.id}" data-amount="${sug}">Zapsat výplatu</button>` : out ? `<span class="pill good">zapsáno</span>` : ""}</span></div>`; }).join("") +
-    `</div><p class="hint">Návrh = odpracované hodiny × sazba učitele. Hodiny se berou z výkazu hodin; když lektorka v daném měsíci výkaz nemá, spočítají se ze zapsané docházky dětí. „Zapsat výplatu“ ho přidá mezi výdaje s datem, kdy výplatu zapisuješ, a tady se označí jako zapsaná.</p>`;
+  const auto = autoOn() && ym <= todayYm;
+  return `<label class="chk autow"><input type="checkbox" id="autoWages"${autoOn() ? " checked" : ""}> Výplaty automaticky propisovat do výdajů</label>
+    <div class="sheet"><div class="row head r-wage"><span>Učitel</span><span class="c-les">Lekcí</span><span class="c-h">Hodin</span><span class="c-rate">Sazba</span><span>Návrh</span><span>Ve výdajích</span><span></span></div>` +
+    wageRows(ym).map(({t, lessons, fromWork, hrs, sug, out}) => `<div class="row r-wage"><span class="name">${esc(t.name)}</span><span class="num c-les">${lessons}</span><span class="num c-h">${hrs.toLocaleString("cs-CZ")} h<div class="sub">${hrs ? (fromWork ? "z výkazu" : "z docházky") : ""}</div></span><span class="num c-rate">${Number(t.rate) ? kc(t.rate) : "—"}</span>
+        <span class="money">${Number(t.rate) ? kc(sug) : `<span class="sub">doplň sazbu</span>`}</span><span class="money">${out ? kc(out) : sug && auto ? `${kc(sug)}<div class="sub">automaticky</div>` : "—"}</span>
+        <span>${sug && !out ? `<button class="btn small" data-wage="${t.id}" data-amount="${sug}">${auto ? "Potvrdit / upravit" : "Zapsat výplatu"}</button>` : out ? `<span class="pill good">zapsáno</span>` : ""}</span></div>`).join("") +
+    `</div><p class="hint">Návrh = odpracované hodiny × sazba učitele. Hodiny se berou z výkazu hodin; když lektorka v daném měsíci výkaz nemá, spočítají se ze zapsané docházky dětí. ${auto ? "Návrh se sám počítá do výdajů daného měsíce a mění se s výkazem. „Potvrdit / upravit“ zapíše skutečně vyplacenou částku a datum, pak už se automaticky nemění." : "„Zapsat výplatu“ ji přidá mezi výdaje."} Bez sazby se výplata nenavrhne.</p>`;
 }
 
 /* =========================================================
@@ -969,7 +988,7 @@ function kidDlg(id){
   const save = () => {
     const name = $("#k_name").value.trim(); if (!name) { $("#k_err").textContent = "Vyplň jméno dítěte."; $("#k_name").focus(); return; }
     const status = $("#k_status").value;
-    const data = { name, group:$("#k_group").value, status, from:$("#k_from").value, inactiveFrom: status === "neaktivni" ? ($("#k_inactive").value || todayYm) : "",
+    const data = { name, group:$("#k_group").value, status, from:toYm($("#k_from").value), inactiveFrom: status === "neaktivni" ? (toYm($("#k_inactive").value) || todayYm) : "",
       courses: $$("[name=kc]:checked").map(x => x.value), price: Number($("#k_price").value) || 0,
       parent:$("#k_parent").value.trim(), phone:$("#k_phone").value.trim(), email:$("#k_email").value.trim(), note:$("#k_note").value.trim() };
     commit(D => { if (id) Object.assign(D.students.find(x => x.id === id), data); else D.students.push({id:uid(), ...data}); });
@@ -1325,8 +1344,8 @@ function receiptList(ym){
 }
 function expenseSection(f){
   const ym = U.ym, sc = U.expScope;
-  const inScope = e => { const m = String(e.date||"").slice(0,7); if (sc === "m") return m === ym; if (sc === "y") return m > shiftYm(ym,-12) && m <= ym; return true; };
-  const all = S.expenses.filter(inScope), total = all.reduce((a,e) => a + (Number(e.amount)||0), 0);
+  const inScope = e => { const m = expYm(e); if (sc === "m") return m === ym; if (sc === "y") return m > shiftYm(ym,-12) && m <= ym; return true; };
+  const all = allExpenses().filter(inScope), total = all.reduce((a,e) => a + (Number(e.amount)||0), 0);
   const cats = {}; all.forEach(e => { const c = e.category || "Jiné"; cats[c] = (cats[c]||0) + (Number(e.amount)||0); });
   const ranked = Object.entries(cats).sort((a,b) => b[1]-a[1]), max = ranked.length ? ranked[0][1] : 1;
   if (U.expCat && !cats[U.expCat]) U.expCat = "";
@@ -1340,7 +1359,7 @@ function expenseSection(f){
   h += `<div class="sheet"><div class="cats" id="fExpCat">${ranked.map(([c,v]) => `<button class="cat" data-v="${esc(c)}" aria-pressed="${U.expCat===c}" title="Ukázat jen ${esc(c)}"><span class="name">${esc(c)}</span><span class="track"><i style="width:${Math.max(2, Math.round(v/max*100))}%"></i></span><b>${kc(v)}</b></button>`).join("")}</div></div>`;
   h += `<p class="hint">${U.expCat ? `Zobrazeno jen: <b>${esc(U.expCat)}</b>. <button class="btn small" id="expCatAll">Ukázat všechny kategorie</button>` : "Klikni na kategorii a uvidíš jen její výdaje."}</p>`;
   h += `<div class="sheet">${outs.map(e => `<div class="row click r-exp" data-exp="${e.id}" tabindex="0" role="button">
-        <span class="num">${e.date ? dl(e.date) : "—"}</span><span><span class="pill tag">${esc(e.category || "Jiné")}</span></span>
+        <span class="num">${e.date ? dl(e.date) : "—"}</span><span><span class="pill tag">${esc(e.category || "Jiné")}</span>${e.auto ? ` <span class="pill warn">auto</span>` : ""}</span>
         <span class="sub c-note">${esc([e.teacherId ? tName(e.teacherId) : "", e.note].filter(Boolean).join(" · "))}</span><span class="money name">${kc(e.amount)}</span></div>`).join("")}
       <div class="exp-total"><span>Celkem${U.expCat ? ` · ${esc(U.expCat)}` : ""} (${pl(outs.length, "položka", "položky", "položek")})</span><span>${kc(sum)}</span></div></div>`;
   return h;
@@ -1811,6 +1830,8 @@ document.addEventListener("click", e => {
   if (t.dataset.kid) return kidDlg(t.dataset.kid);
   if (t.dataset.course) return courseDlg(t.dataset.course);
   if (t.dataset.teacher) return teacherDlg(t.dataset.teacher);
+  if (t.dataset.exp && t.dataset.exp.startsWith("auto:")) { const a = allExpenses().find(x => x.id === t.dataset.exp); if (!a) return;
+    return expenseDlg(null, {category:"Lektor", teacherId:a.teacherId, amount:a.amount, forYm:a.forYm, note:`Výplata za ${ymLabel(a.forYm).toLowerCase()}`, date: a.forYm < todayYm ? todayStr : a.date}); }
   if (t.dataset.exp) return expenseDlg(t.dataset.exp);
   if (t.id === "addKid") return kidDlg(null);
   if (t.id === "addCourse") return courseDlg(null);
@@ -1877,6 +1898,7 @@ document.addEventListener("input", e => {
 });
 document.addEventListener("change", e => {
   const t = e.target;
+  if (t.id === "autoWages") { const on = t.checked; commit(D => { D.settings.autoWages = on; }); toast(on ? "Výplaty se propisují do výdajů automaticky." : "Automatické výplaty vypnuty."); return; }
   if (t.id === "fGroup") { U.group = t.value; render(); }
   if (t.id === "fCourse") { U.course = t.value; render(); }
   if (t.id === "date" && t.value) { U.date = t.value; U.extraCourse = ""; render(); }
