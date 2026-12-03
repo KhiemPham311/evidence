@@ -101,7 +101,10 @@ h2 .sub{font-weight:400}
 .money{font-variant-numeric:tabular-nums;text-align:right;white-space:nowrap}
 .pill{display:inline-block;border-radius:999px;padding:2px 10px;font-size:.78rem;font-weight:700;white-space:nowrap}
 .pill.good{background:var(--good-bg);color:var(--good)} .pill.warn{background:var(--warn-bg);color:var(--warn)}
-.pill.bad{background:var(--bad-bg);color:var(--bad)} .pill.idle{background:var(--idle-bg);color:var(--muted)}
+.pill.bad{background:var(--bad-bg);color:var(--bad)} .pill.move{background:var(--idle-bg);color:var(--ink)}
+.sub.carry{color:var(--brand);font-weight:600}.linkbtn{border:0;background:none;padding:0;font:inherit;color:inherit;text-decoration:underline;cursor:pointer}
+.carrybar{margin-top:10px;padding:10px 14px;border:1px dashed var(--line);border-radius:10px;align-items:center}
+.carryrow{display:grid;grid-template-columns:auto minmax(0,1fr) auto auto;gap:10px;align-items:center;cursor:pointer}.carryrow input{width:18px;height:18px} .pill.idle{background:var(--idle-bg);color:var(--muted)}
 .pill.tag{background:var(--cream);color:var(--ink);font-weight:600}
 .row input,.row select{min-height:36px;padding:5px 8px}
 .empty{padding:26px 16px;text-align:center;color:var(--muted)}
@@ -399,7 +402,7 @@ function attSids(ym){
 }
 function inMonth(s, ym, att){
   const p = (S.payments[ym]||{})[s.id];
-  if (p && Number(p.paid) > 0) return true;
+  if (p && (Number(p.paid) > 0 || Object.values(p.carryIn || {}).some(v => Number(v) > 0) || Number(p.carriedOut) > 0)) return true;
   if ((att || attSids(ym)).has(s.id)) return true;
   if (!isActive(s) && s.inactiveFrom && ym >= s.inactiveFrom) return false;
   if (p && num(p.price) !== null) return true;
@@ -411,8 +414,24 @@ const defaultPrice = s => Number(s.price) > 0 ? Number(s.price) : s.courses.redu
 const payRec = (s, ym) => (S.payments[ym]||{})[s.id] || {};
 const priceOf = (s, ym) => { const p = num(payRec(s,ym).price); return p !== null ? p : defaultPrice(s); };
 const paidOf = (s, ym) => Number(payRec(s,ym).paid) || 0;
+const carryInOf = (s, ym) => Object.entries(payRec(s,ym).carryIn || {}).filter(([, v]) => Number(v) > 0).sort((a, b) => a[0].localeCompare(b[0]));
+const carryOutOf = (s, ym) => Number(payRec(s,ym).carriedOut) || 0;
+const dueOf = (s, ym) => Math.max(0, priceOf(s,ym) - carryOutOf(s,ym)) + carryInOf(s,ym).reduce((a, [, v]) => a + Number(v), 0);
+const monthName = ym => MONTHS[Number(ym.slice(5)) - 1].toLowerCase();
+function periodText(yms){
+  yms = [...new Set(yms)].sort(); if (!yms.length) return "";
+  const parts = yms.map((m, i) => monthName(m) + (i === yms.length - 1 || yms[i + 1].slice(0,4) !== m.slice(0,4) ? " " + m.slice(0,4) : ""));
+  return parts.length === 1 ? parts[0] : parts.slice(0, -1).join(", ") + " a " + parts[parts.length - 1];
+}
+function owedParts(s, ym){
+  let paid = paidOf(s, ym);
+  const parts = [...carryInOf(s, ym).map(([m, v]) => [m, Number(v)]), [ym, Math.max(0, priceOf(s, ym) - carryOutOf(s, ym))]];
+  return parts.map(([m, v]) => { const c = Math.min(paid, v); paid -= c; return [m, v - c]; }).filter(([, v]) => v > 0);
+}
+const payMonths = (s, ym) => [...carryInOf(s, ym).map(([m]) => m), ym];
 function payState(s, ym){
-  const price = priceOf(s,ym), paid = paidOf(s,ym);
+  const price = dueOf(s,ym), paid = paidOf(s,ym), out = carryOutOf(s,ym);
+  if (out && paid >= price) return ["move", `Převedeno do: ${monthName(shiftYm(ym,1))}`];
   if (paid > 0 && paid >= price) return ["good","Zaplaceno"];
   if (paid > 0) return ["warn","Částečně"];
   if (price > 0) return ["bad","Nezaplaceno"];
@@ -439,7 +458,7 @@ function allExpenses(){
 function monthFin(ym){
   const att = attSids(ym), kids = S.students.filter(s => inMonth(s, ym, att));
   let exp = 0, got = 0, cash = 0, bank = 0, debt = 0;
-  kids.forEach(s => { const p = priceOf(s,ym), d = paidOf(s,ym), m = payRec(s,ym).method; exp += p; got += d; if (m === "prevod") bank += d; else cash += d; if (d < p) debt++; });
+  kids.forEach(s => { const p = dueOf(s,ym), d = paidOf(s,ym), m = payRec(s,ym).method; exp += p; got += d; if (m === "prevod") bank += d; else cash += d; if (d < p) debt++; });
   const outs = [...S.expenses.filter(e => expYm(e) === ym), ...autoWages(ym)];
   const spent = outs.reduce((a,e) => a + (Number(e.amount)||0), 0);
   return {kids, expected:exp, received:got, cash, bank, debtors:debt, expenses:outs, spent, profit: got - spent};
@@ -787,6 +806,7 @@ const VIEWS = {
   },
   platby(){
     const f = monthFin(U.ym), ym = U.ym;
+    const toMove = f.kids.filter(s => dueOf(s,ym) > paidOf(s,ym));
     let h = `<div class="tiles"><div class="tile o"><b>${kc(f.received)}</b><span>vybráno · ${kc(f.cash)} hotově, ${kc(f.bank)} převodem</span></div>
       <div class="tile"><b>${kc(f.expected)}</b><span>očekáváno</span></div>
       <div class="tile r"><b>${kc(Math.max(0, f.expected - f.received))}</b><span>zbývá vybrat · ${pl(f.debtors, "dítě", "děti", "dětí")}</span></div>
@@ -797,15 +817,16 @@ const VIEWS = {
       <div class="chips" id="fPay">${[["","Všichni"],["bad","Nezaplaceno"],["warn","Částečně"],["good","Zaplaceno"]].map(([v,l]) => `<button class="chip" data-v="${v}" aria-pressed="${U.payFilter===v}">${l}</button>`).join("")}</div></div>`;
     h += list.length ? `<div class="sheet"><div class="row head r-pay"><span>Jméno</span><span>Cena</span><span>Zaplaceno</span><span class="c-meth">Způsob</span><span class="c-date">Datum</span><span>Stav</span><span></span></div>` +
       list.map(s => { const p = payRec(s,ym), [k,l] = payState(s,ym);
-        return `<div class="row r-pay"><span><span class="name">${esc(s.name)}</span><div class="sub">${esc(s.courses.map(c => course(c)?.name).filter(Boolean).join(", "))}</div></span>
+        return `<div class="row r-pay"><span><span class="name">${esc(s.name)}</span><div class="sub">${esc(s.courses.map(c => course(c)?.name).filter(Boolean).join(", "))}</div>${carryInOf(s,ym).map(([m, v]) => `<div class="sub carry">+ ${kc(v)} nezaplaceno z: ${monthName(m)}</div>`).join("")}${carryOutOf(s,ym) ? `<div class="sub carry">${kc(carryOutOf(s,ym))} převedeno do: ${monthName(shiftYm(ym,1))} · <button class="linkbtn" data-uncarry="${s.id}">vrátit</button></div>` : ""}</span>
         <label class="mini"><span>Cena</span><input type="number" inputmode="numeric" min="0" step="100" data-k="pr-${s.id}" data-pay="price" data-s="${s.id}" value="${priceOf(s,ym) || ""}" placeholder="0" aria-label="Cena ${esc(s.name)}"></label>
         <label class="mini"><span>Zaplaceno</span><input type="number" inputmode="numeric" min="0" step="100" data-k="pd-${s.id}" data-pay="paid" data-s="${s.id}" value="${p.paid ?? ""}" placeholder="0" aria-label="Zaplaceno ${esc(s.name)}"></label>
         <span class="c-meth"><select data-k="pm-${s.id}" data-pay="method" data-s="${s.id}" aria-label="Způsob platby ${esc(s.name)}">${Object.entries(METHODS).map(([v,t]) => `<option value="${v}"${(p.method||"")===v?" selected":""}>${t}</option>`).join("")}</select></span>
         <span class="c-date"><input type="date" data-k="pt-${s.id}" data-pay="date" data-s="${s.id}" value="${esc(p.date||"")}" aria-label="Datum platby ${esc(s.name)}"></span>
         <span><span class="pill ${k}">${l}</span></span>
-        <span class="c-btns">${k === "good" || !priceOf(s,ym) ? "" : `<button class="btn small" data-payall="${s.id}">Zaplatil vše</button>`}<button class="btn small" data-rnew="${s.id}" title="Vystavit příjmový doklad">Doklad</button></span></div>`; }).join("") + `</div>`
+        <span class="c-btns">${k === "good" || k === "move" || !dueOf(s,ym) ? "" : `<button class="btn small" data-payall="${s.id}">Zaplatil vše</button>`}<button class="btn small" data-rnew="${s.id}" title="Vystavit příjmový doklad">Doklad</button></span></div>`; }).join("") + `</div>`
       : `<div class="sheet"><div class="empty">V tomto měsíci tu nikdo není.</div></div>`;
-    h += `<p class="hint">Cena se předvyplní podle kurzů dítěte. Úprava ceny platí jen pro tento měsíc. Neaktivní děti zůstávají v měsících, kde mají platbu nebo docházku.</p>`;
+    if (toMove.length) h += `<div class="bar carrybar"><span>${pl(toMove.length, "dítě nezaplatilo", "děti nezaplatily", "dětí nezaplatilo")} celkem ${kc(toMove.reduce((a, s) => a + dueOf(s,ym) - paidOf(s,ym), 0))}.</span><span class="grow"></span><button class="btn" data-act="carry">Převést nezaplacené do: ${monthName(shiftYm(ym,1))}</button></div>`;
+    h += `<p class="hint">Cena se předvyplní podle kurzů dítěte. Úprava ceny platí jen pro tento měsíc. Nezaplacené částky jde převést do dalšího měsíce: tam se přičtou k ceně a na dokladu bude napsáno, za které měsíce se platí.</p>`;
     h += receiptList(ym);
     return h;
   },
@@ -1091,9 +1112,29 @@ function nextRcptNo(date){
   return `${String(max + 1).padStart(3, "0")}/${y}`;
 }
 const rcptDate = ds => ds ? `${Number(ds.slice(8))}. ${Number(ds.slice(5,7))}. ${ds.slice(0,4)}` : "";
+function carryDlg(ym){
+  const nx = shiftYm(ym, 1), f = monthFin(ym), list = f.kids.filter(s => dueOf(s,ym) > paidOf(s,ym)).sort(byName);
+  const pick = new Set(list.map(s => s.id));
+  openDlg(`<h3 id="dlgTitle">Převést nezaplacené do: ${monthName(nx)} ${nx.slice(0,4)}</h3>
+    <p>Vybraným dětem se nezaplacená částka přičte k ceně za ${monthName(nx)}. V měsíci ${monthName(ym)} se pak nepočítají jako dlužníci. U každého dítěte jde převod vrátit.</p>
+    <div class="sheet">${list.map(s => `<label class="row carryrow"><input type="checkbox" data-cp="${s.id}" checked><span class="name">${esc(s.name)}</span><span class="sub">${esc(periodText(owedParts(s,ym).map(([m]) => m)))}</span><span class="money">${kc(dueOf(s,ym) - paidOf(s,ym))}</span></label>`).join("")}</div>
+    <p class="err" id="cp_err"></p><div class="actions"><button class="btn" id="cp_cancel">Zrušit</button><button class="btn primary" id="cp_go">Převést</button></div>`, "#cp_go");
+  $$("#dialog [data-cp]").forEach(el => el.onchange = () => { el.checked ? pick.add(el.dataset.cp) : pick.delete(el.dataset.cp); });
+  $("#cp_cancel").onclick = closeDlg;
+  $("#cp_go").onclick = () => {
+    const sel = list.filter(s => pick.has(s.id)); if (!sel.length) { $("#cp_err").textContent = "Vyber aspoň jedno dítě."; return; }
+    const plan = sel.map(s => ({sid:s.id, price:priceOf(s,ym), parts:owedParts(s,ym)}));
+    commit(D => { const a = D.payments[ym] || (D.payments[ym] = {}), b = D.payments[nx] || (D.payments[nx] = {});
+      plan.forEach(({sid, price, parts}) => { const p = a[sid] || (a[sid] = {}); if (p.price === undefined || p.price === "") p.price = price;
+        const own = parts.filter(([m]) => m === ym).reduce((x, [, v]) => x + v, 0); if (own) p.carriedOut = (Number(p.carriedOut) || 0) + own;
+        if (p.carryIn) { parts.filter(([m]) => m !== ym).forEach(([m, v]) => { p.carryIn[m] = Number(p.carryIn[m]) - v; if (!(p.carryIn[m] > 0)) delete p.carryIn[m]; }); if (!Object.keys(p.carryIn).length) delete p.carryIn; }
+        const q = b[sid] || (b[sid] = {}); q.carryIn = q.carryIn || {}; parts.forEach(([m, v]) => { q.carryIn[m] = (Number(q.carryIn[m]) || 0) + v; }); }); });
+    closeDlg(); toast(`Převedeno do: ${monthName(nx)} (${pl(sel.length, "dítě", "děti", "dětí")}).`);
+  };
+}
 function rcptItem(s, ym){
-  const price = priceOf(s, ym), paid = paidOf(s, ym);
-  return {sid:s.id, name:s.name, amount: paid >= price && paid ? paid : Math.max(0, price - paid)};
+  const price = dueOf(s, ym), paid = paidOf(s, ym);
+  return {sid:s.id, name:s.name, amount: paid >= price && paid ? paid : Math.max(0, price - paid), months: paid >= price && paid ? payMonths(s, ym) : owedParts(s, ym).map(([m]) => m)};
 }
 function rcptDerive(R){
   const ss = R.items.map(i => student(i.sid)).filter(Boolean), cs = [...new Set(ss.flatMap(s => s.courses))].map(course).filter(Boolean);
@@ -1109,6 +1150,7 @@ function rcptDerive(R){
   const ym = R.ym, from = ss.map(s => s.from || "").sort().pop() || "", first = [...Array(daysIn(ym))].map((_, i) => `${ym}-${pad(i + 1)}`)
     .find(d => d >= from && withDays.some(c => c.days.includes(dowOf(d))));
   out.start = first || "";
+  out.period = periodText(R.items.flatMap(i => i.months || []).concat(R.items.some(i => i.months && i.months.length) ? [] : [ym]));
   return out;
 }
 function rcptHtml(r, tag){
@@ -1132,6 +1174,7 @@ function rcptHtml(r, tag){
       <span>Datum zahájení: <i>${esc(rcptDate(r.start))}</i></span><span>Datum ukončení, pokud je předem plánováno: <i>${esc(rcptDate(r.end))}</i></span>
       <span>Počet hodin výuky (1 hodina = 60 minut): <i>${esc(r.hours)}</i></span><span>Dny výuky: <i>${esc(r.days)}</i></span>
       <span>Datum vystavení: <i>${esc(rcptDate(r.date))}</i></span><span>Celkem částka: <i class="amt">${esc(amt)}</i></span>
+      ${r.period ? `<span class="w">Platba za období: <i>${esc(r.period)}</i></span>` : ""}
       <span class="w">Celkem částka (slovy): <i>${esc(czWords(total))}</i></span>
     </div>
     <div class="pd-sig"><span>Podpis pokladníka:</span><span>Podpis účetní:</span><span>Schválil:</span><span></span><span>Podpis plátce/objednatele:</span><span>Podpis příjemce/dodavatele:</span></div>
@@ -1148,7 +1191,7 @@ const ORDER_TXT = {
     p1:`Já, objednatel, se podpisem této objednávky – závazné přihlášky, závazně přihlašuji k výše specifikovanému kurzu dodavatele. Předem jsem se seznámil s všeobecnými obchodními podmínkami dodavatele a v nich uvedenými zásady zpracování osobních údajů (GDPR) (http://sea-l.cz/media/2359/vseobecne-obchodni-podminky_jazykove-kurzy_cz_vn.pdf) a souhlasím s nimi bez výhrady. Podmínkám jsem porozuměl a podmínky tímto přijímám.`,
     p2:`Tímto uděluji svůj souhlas k pořizování fotografií, audio a videozáznamů a rozhovorů svého dítěte – mé osoby (viz výše) dodavatelem, za účelem použití a zveřejnění celých nebo částečných pořízených nahrávek a fotografií pro účely výroby a zveřejnění propagačních a metodických materiálů organizace dodavatele.`,
     p3:`Zároveň zde svým podpisem stvrzuji, že jsem uhradil kurzovné v hotovosti na místě podpisu tohoto dokumentu za přítomnosti dodavatele. A to na základě příjmového dokladu:`,
-    paid:"Placeno", transfer:"Převodem", cash:"Hotově", rno:"Příjmový doklad číslo:", issued:"Datum vystavení:", att:"Přílohy:", total:"Celkem částka:", words:"Celkem částka (slovy):", inA:"V", onA:"dne",
+    paid:"Placeno", transfer:"Převodem", cash:"Hotově", rno:"Příjmový doklad číslo:", issued:"Datum vystavení:", att:"Přílohy:", total:"Celkem částka:", words:"Celkem částka (slovy):", inA:"V", onA:"dne", period:"Platba za období:",
     signName:"Příjmení a jméno objednatele:", signP:"Podpis objednatele:",
     p4:`Dodavatel svým podpisem níže stvrzuje přijetí této objednávky – závazné přihlášky a zároveň přijetí kurzovného od objednatele. Tímto je smlouva o poskytnutí jazykových kurzů mezi objednatelem a dodavatelem uzavřena.`,
     supName:"Příjmení a jméno zástupce dodavatele:", supP:"Podpis dodavatele:", cashier:"Podpis pokladníka:", acc:"Podpis účetní:", appr:"Schválil:"},
@@ -1158,7 +1201,7 @@ const ORDER_TXT = {
     p1:`Tôi, đối tượng đăng ký, với chữ ký của mình trên Đơn đặt dịch vụ - đơn đăng ký ràng buộc, cam kết đăng ký vào khóa học cụ thể nêu trên của bên cung cấp dịch vụ. Tôi đã làm quen với các quy định chung của bên cung cấp dịch vụ và những nguyên tắc xử lý dữ liệu cá nhân (GDPR) trong các quy định này (http://sea-l.cz/vi/cung-cap/day-tieng-sec-cho-nguoi-viet/) và tôi hoàn toàn đồng ý. Tôi hiểu các quy định này và chấp nhận chúng.`,
     p2:`Tôi đồng ý con tôi - tôi (nêu trên) được chụp ảnh, ghi âm, quay video và phỏng vấn và sử dụng toàn bộ hoặc một phần tài liệu đã được ghi và quay về với mục đích sản xuất và xuất bản tài liệu công cộng và quảng cáo của tổ chức cáp dịch vụ.`,
     p3:`Đồng thời bằng chữ ký của mình ở đây tôi xác nhận là tôi đã thanh toán học phí bằng tiền mặt tại nơi ký văn bản này với sự có mặt của bên cung cấp dịch vụ. Cụ thể theo phiếu thu:`,
-    paid:"", transfer:"", cash:"", rno:"Số phiếu thu:", issued:"Ngày lập phiếu:", att:"Phụ lục:", total:"Tổng tiền:", words:"Tổng tiền (bằng chữ):", inA:"Tại", onA:"ngày",
+    paid:"", transfer:"", cash:"", rno:"Số phiếu thu:", issued:"Ngày lập phiếu:", att:"Phụ lục:", total:"Tổng tiền:", words:"Tổng tiền (bằng chữ):", inA:"Tại", onA:"ngày", period:"Kỳ thanh toán:",
     signName:"Họ và tên đối tượng sử dụng dịch vụ:", signP:"Chữ ký của đối tượng sử dụng dịch vụ:",
     p4:`Bằng chữ ký của mình ở dưới đây bên cung cấp dịch vụ xác nhận đã nhận Đơn đặt dịch vụ - đơn đăng ký ràng buộc và đồng thời đã nhận tiền học phí từ đối tượng đăng ký học. Và qua đây hợp đồng cung cấp dịch vụ dạy tiếng giữa đối tượng đăng ký và bên cung cấp dịch vụ được ký kết.`,
     supName:"Họ và tên đại diện bên cung cấp dịch vụ:", supP:"Chữ ký bên cung cấp dịch vụ:", cashier:"Chữ ký thủ quỹ:", acc:"Chữ ký kế toán:", appr:"Duyệt"}
@@ -1188,6 +1231,7 @@ function orderHtml(r, lang, tag){
     <div class="od-g">
       <span>${T.issued} <i>${esc(rcptDate(r.date))}</i></span><span>${T.att}</span>
       <span>${T.total} <i>${esc(kc(total))}</i></span><span>${T.words} <i>${esc(czWords(total))}</i></span>
+      ${r.period ? `<span>${T.period} <i>${esc(r.period)}</i></span>` : ""}
     </div>
     <div class="od-line">${T.inA} ${f(r.city, "c")} ${T.onA} ${f(rcptDate(r.date), "c")}</div>
     <div class="od-r2"><span>${T.signName}</span>${f(r.payer)}<span>${T.signP}</span><i class="f s"></i></div>
@@ -1260,7 +1304,7 @@ function receiptDlg(id, sid){
   const o = rc();
   const R = ex ? clone(ex) : {id:uid(), no:"", date:todayStr, ym:U.ym, payer:"", payerBirth:"", birth:"", items:[], codes:[], douc:[], other:"", vs:[], city:o.city, room:o.room, start:"", end:"", hours:"", days:""};
   if (!ex) { const s = sid && student(sid); if (s) { R.items.push(rcptItem(s, R.ym)); R.payer = s.parent || s.name; } R.no = nextRcptNo(R.date); Object.assign(R, rcptDerive(R)); }
-  const touched = new Set(ex ? ["codes","vs","days","hours","start"] : []);
+  const touched = new Set(ex ? ["codes","vs","days","hours","start","period"] : []);
   let pay = !ex;
   if (!R.kind) R.kind = !ex && rcptIsFirst(R) ? "order" : "receipt";
   let kindTouched = !!ex;
@@ -1289,6 +1333,7 @@ function receiptDlg(id, sid){
       <label>Dny výuky<input type="text" id="r_days" value="${esc(R.days)}" placeholder="např. Po+St" autocomplete="off"></label>
       <label>Město<input type="text" id="r_city" value="${esc(R.city)}" autocomplete="off"></label>
       <label>Učebna<input type="text" id="r_room" value="${esc(R.room)}" autocomplete="off"></label>
+      <label class="full">Za období<input type="text" id="r_period" value="${esc(R.period || "")}" placeholder="např. listopad a prosinec 2026" autocomplete="off"></label>
       <div class="full rtotal"><b id="r_total">${kc(total())}</b><span id="r_words">${esc(czWords(total()))}</span></div>
       ${!ex && R.items.length ? `<label class="full chk"><input type="checkbox" id="r_pay"${pay && unpaid ? " checked" : ""}> Zapsat částky do plateb za ${ymLabel(R.ym).toLowerCase()} jako zaplacené hotově${unpaid ? "" : " (už je zaplaceno)"}</label>` : ""}
       <div class="full lbl">Tisknout jako<div class="chips"><button type="button" class="chip" data-kind="order" aria-pressed="${R.kind === "order"}">Objednávka – závazná přihláška</button><button type="button" class="chip" data-kind="receipt" aria-pressed="${R.kind !== "order"}">Příjmový doklad</button></div>
@@ -1299,7 +1344,7 @@ function receiptDlg(id, sid){
     <div class="actions">${ex ? `<button class="btn danger left" id="r_del">Smazat</button>` : ""}<button class="btn" id="r_cancel">Zavřít</button><button class="btn" id="r_save">Uložit</button><button class="btn primary" id="r_print">Uložit a vytisknout</button></div>`, "#r_payer");
     const bind = (sel, key, isTouched) => { const el = $(sel); el.oninput = () => { R[key] = el.value; if (isTouched) touched.add(key); }; };
     bind("#r_no","no"); bind("#r_payer","payer"); bind("#r_pbirth","payerBirth"); bind("#r_other","other"); bind("#r_city","city"); bind("#r_room","room");
-    bind("#r_start","start",1); bind("#r_end","end"); bind("#r_hours","hours",1); bind("#r_days","days",1);
+    bind("#r_start","start",1); bind("#r_period","period",1); bind("#r_end","end"); bind("#r_hours","hours",1); bind("#r_days","days",1);
     $("#r_date").oninput = () => { R.date = $("#r_date").value; };
     $$("#dialog [data-ri]").forEach(el => el.oninput = () => { R.items[Number(el.dataset.ri)].amount = el.value === "" ? "" : Number(el.value); $("#r_total").textContent = kc(total()); $("#r_words").textContent = czWords(total()); });
     $$("#dialog [data-rdel]").forEach(el => el.onclick = () => { R.items.splice(Number(el.dataset.rdel), 1); rederive(); draw(); });
@@ -1331,7 +1376,7 @@ function receiptDlg(id, sid){
     $("#f").onsubmit = e => { e.preventDefault(); save(false); };
     if (ex) armDelete($("#r_del"), $("#r_err"), "Doklad zmizí ze seznamu. Platby zůstanou, jak jsou.", () => commit(D => { D.receipts = D.receipts.filter(r => r.id !== R.id); }));
   };
-  const rederive = () => { const d = rcptDerive(R); ["codes","vs","days","hours","start"].forEach(k => { if (!touched.has(k)) R[k] = d[k]; }); };
+  const rederive = () => { const d = rcptDerive(R); ["codes","vs","days","hours","start","period"].forEach(k => { if (!touched.has(k)) R[k] = d[k]; }); };
   draw();
 }
 function receiptList(ym){
@@ -1854,12 +1899,17 @@ document.addEventListener("click", e => {
   if (t.dataset.rprint) { const r = S.receipts.find(x => x.id === t.dataset.rprint); if (r) printReceipt(r, true); return; }
   if (t.dataset.rcpt) return receiptDlg(t.dataset.rcpt);
   if (t.dataset.rnew) return receiptDlg(null, t.dataset.rnew);
-  if (t.dataset.payall) { const s = student(t.dataset.payall), price = priceOf(s, U.ym);
-    return commit(D => { const m = D.payments[U.ym] || (D.payments[U.ym] = {}), p = m[s.id] || (m[s.id] = {}); p.price = price; p.paid = price; if (!p.date) p.date = todayStr; }); }
+  if (t.dataset.payall) { const s = student(t.dataset.payall), price = priceOf(s, U.ym), due = dueOf(s, U.ym);
+    return commit(D => { const m = D.payments[U.ym] || (D.payments[U.ym] = {}), p = m[s.id] || (m[s.id] = {}); p.price = price; p.paid = due; if (!p.date) p.date = todayStr; }); }
+  if (t.dataset.uncarry) { const sid = t.dataset.uncarry, ym = U.ym, nx = shiftYm(ym, 1);
+    commit(D => { const p = (D.payments[ym] || {})[sid]; if (p) delete p.carriedOut; const q = (D.payments[nx] || {})[sid];
+      if (q && q.carryIn) { Object.keys(q.carryIn).forEach(k => { if (k < ym && p) { p.carryIn = p.carryIn || {}; p.carryIn[k] = (Number(p.carryIn[k]) || 0) + Number(q.carryIn[k]); } if (k <= ym) delete q.carryIn[k]; }); if (!Object.keys(q.carryIn).length) delete q.carryIn; } });
+    return toast("Převod vrácen."); }
   if (t.dataset.wage) { const tch = teacher(t.dataset.wage); return expenseDlg(null, {category:"Lektor", teacherId:tch.id, amount:Number(t.dataset.amount), forYm:U.ym, note:`Výplata za ${ymLabel(U.ym).toLowerCase()}`, date: U.ym < todayYm ? todayStr : `${U.ym}-${pad(daysIn(U.ym))}`}); }
   const act = t.dataset.act;
   if (act === "import") return $("#importFile").click();
   if (act === "rcpt-new") return receiptDlg(null, null);
+  if (act === "carry") return carryDlg(U.ym);
   if (act === "att-print") return attPrintDlg();
   if (act === "rcptcfg") { const v = id => $(id).value.trim(); return commit(D => { D.settings.receipt = {org:v("#rc_org"), code:v("#rc_code"), city:v("#rc_city"), room:v("#rc_room"), vs:v("#rc_vs"), codes:v("#rc_codes"), douc:v("#rc_douc")}; }), toast("Nastavení dokladu uloženo."); }
   if (act === "xlsx-import") { loadXLSX().catch(() => {}); return $("#xlsxFile").click(); }
