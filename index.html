@@ -332,7 +332,7 @@ const DAYS_SHORT = ["Po","Út","St","Čt","Pá","So","Ne"];
 const MONTHS = ["Leden","Únor","Březen","Duben","Květen","Červen","Červenec","Srpen","Září","Říjen","Listopad","Prosinec"];
 const EXP_CATS = ["Lektor","Nájem","Energie a účty","Vybavení a dekorace","Pomůcky","Jídlo a pití","Akce a výlety","Reklama","Jiné"];
 const expCats = () => [...new Set([...EXP_CATS, ...S.expenses.map(e => e.category).filter(Boolean)])];
-const METHODS = {"":"—", hotove:"Hotově", karta:"Kartou", prevod:"Převodem / QR"};
+const METHODS = {"":"—", hotove:"Hotově", prevod:"Na účet"};
 const $ = (s, el=document) => el.querySelector(s);
 const $$ = (s, el=document) => [...el.querySelectorAll(s)];
 const esc = s => String(s ?? "").replace(/[&<>"']/g, c => ({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;","'":"&#39;"}[c]));
@@ -659,7 +659,7 @@ function demoData(){
     d.students.forEach((s,i) => { if (s.status === "neaktivni" && m === 0) return;
       const price = s.courses.reduce((a,c) => a + C.find(x => x.id === c).price, 0), r = rnd();
       const paid = m < 0 ? (r < .93 ? price : Math.round(price/2)) : (r < .55 ? price : r < .7 ? Math.round(price/2) : 0);
-      d.payments[ym][s.id] = {price, paid: paid || "", method: r < .45 ? "prevod" : r < .55 ? "karta" : "hotove", date: paid ? `${ym}-${pad(2 + Math.floor(r*8))}` : ""}; });
+      d.payments[ym][s.id] = {price, paid: paid || "", method: r < .5 ? "prevod" : "hotove", date: paid ? `${ym}-${pad(2 + Math.floor(r*8))}` : ""}; });
     const last = m === 0 ? Number(todayStr.slice(8)) - 1 : daysIn(ym);
     for (let day = 1; day <= last; day++) { const ds = `${ym}-${pad(day)}`;
       C.forEach(c => { if (!c.days.includes(dowOf(ds))) return;
@@ -683,7 +683,7 @@ function demoData(){
   all.sort((a, b) => a.p.date.localeCompare(b.p.date));
   const per = {};
   all.forEach(({ym, sid, p}, i) => { const s = d.students.find(x => x.id === sid), y = p.date.slice(0,4); per[y] = (per[y] || 0) + 1;
-    const method = p.method === "prevod" ? "qr" : p.method, months = [...Object.keys(p.carryIn || {}), ym];
+    const method = p.method, months = [...Object.keys(p.carryIn || {}), ym];
     const r = {id:uid(), no:`${String(per[y]).padStart(3,"0")}/${y}`, date:p.date, paidDate:p.date, ym, payer:s.parent || s.name, payerAddr:"", payerBirth:"", birth:"",
       items:[{sid, name:s.name, amount:Number(p.paid), months}], codes:[], douc:[], other:"", vs:[], city:"Praha", room:"", start:"", end:"", hours:"", days:"", period:periodText(months),
       kind: seen.has(sid) ? "invoice" : "order", method, paid:true, total:Number(p.paid)};
@@ -694,7 +694,7 @@ function demoData(){
   d.students.filter(s => s.status !== "neaktivni" && !Number(d.payments[todayYm][s.id]?.paid)).slice(0, 2).forEach(s => { const y = todayStr.slice(0,4); per[y] = (per[y] || 0) + 1;
     const amt = d.payments[todayYm][s.id].price;
     d.receipts.push({id:uid(), no:`${String(per[y]).padStart(3,"0")}/${y}`, date:todayStr, ym:todayYm, payer:s.parent || s.name, payerAddr:"", payerBirth:"", birth:"", items:[{sid:s.id, name:s.name, amount:amt, months:[todayYm]}],
-      codes:[], douc:[], other:"", vs:[], city:"Praha", room:"", start:"", end:"", hours:"", days:"", period:periodText([todayYm]), kind:"invoice", method:"qr", paid:false, total:amt}); });
+      codes:[], douc:[], other:"", vs:[], city:"Praha", room:"", start:"", end:"", hours:"", days:"", period:periodText([todayYm]), kind:"invoice", method:"prevod", paid:false, total:amt}); });
   d.updatedAt = new Date().toISOString();
   return d;
 }
@@ -1343,7 +1343,7 @@ function attPrintDlg(){
 function printReceipt(r, two){
   let el = $("#printArea"); if (!el) { el = document.createElement("div"); el.id = "printArea"; document.body.appendChild(el); }
   el.innerHTML = rcptHtmlFor(r, two);
-  if (r.method && !window.qrcode && !qrTried && (r.method === "qr" || r.method === "prevod")) { qrTried = true; return loadQR().catch(() => null).then(() => printReceipt(r, two)); }
+  if (r.method && !window.qrcode && !qrTried && isBank(r.method)) { qrTried = true; return loadQR().catch(() => null).then(() => printReceipt(r, two)); }
   document.body.classList.add("printing");
   const imgs = [...el.querySelectorAll("img")].map(i => i.complete && i.naturalWidth ? Promise.resolve() : new Promise(r => { i.onload = i.onerror = r; }));
   Promise.race([Promise.all(imgs), new Promise(r => setTimeout(r, 4000))]).then(() => setTimeout(() => { window.print(); setTimeout(() => document.body.classList.remove("printing"), 500); }, 60));
@@ -1364,14 +1364,15 @@ function receiptDlg(id, sid){
   const chips = (key, vals, labels) => `<div class="chips">${vals.map((v, i) => `<button type="button" class="chip" data-rk="${key}" data-v="${esc(v)}" aria-pressed="${R[key].includes(v)}">${esc(labels ? labels[i] : v)}</button>`).join("")}</div>`;
   const total = () => R.items.reduce((a, i) => a + (Number(i.amount) || 0), 0);
   const draw = () => {
-    const order = R.kind === "order", noAcc = (R.method === "qr" || R.method === "prevod") && !czIban(sup().acc);
+    const order = R.kind === "order", noAcc = isBank(R.method) && !czIban(sup().acc);
     openDlg(`<h3 id="dlgTitle">${ex ? (legacy ? `Příjmový doklad ${esc(R.no)}` : `Faktura ${esc(invVs(R.no))}`) : "Zaplatit"}</h3><form class="form" id="f" novalidate>
       <div class="full lbl">Za koho se platí<div class="sheet ritems">${R.items.map((i, k) => `<div class="ritem"><span class="name">${esc(i.name)}${i.months && i.months.length > 1 ? `<span class="sub"> · ${esc(periodText(i.months))}</span>` : ""}</span><label class="mini"><input type="number" inputmode="numeric" min="0" step="100" data-ri="${k}" value="${esc(i.amount)}" aria-label="Částka za ${esc(i.name)}"> Kč</label><button type="button" class="btn small" data-rdel="${k}" aria-label="Odebrat ${esc(i.name)}">✕</button></div>`).join("") || `<div class="empty">Zatím nikdo.</div>`}</div>
         <select id="r_add" aria-label="Přidat dítě">${kidOpts()}</select></div>
       <div class="full rtotal"><b id="r_total">${kc(total())}</b><span id="r_words">${esc(czWords(total()))}</span></div>
-      ${legacy ? "" : `<div class="full lbl">Způsob platby<div class="chips">${["hotove","qr","karta","prevod"].map(v => `<button type="button" class="chip" data-meth="${v}" aria-pressed="${R.method === v}">${PAY_KIND[v]}</button>`).join("")}</div>
-        <span class="hint">${isEetMethod(R.method) ? "Platba se objeví v tabulce „Zaevidovat do EET“." : "Platby QR kódem a převodem se do EET neposílají."}${noAcc ? " <b>Pro QR kód doplň číslo účtu v Nastavení → Faktura.</b>" : ""}</span></div>
-      <label class="full chk"><input type="checkbox" id="r_paid"${R.paid !== false ? " checked" : ""}${ex ? " disabled" : ""}> ${R.method === "qr" || R.method === "prevod" ? "Peníze už přišly na účet" : "Zaplaceno teď"}${ex ? " (změníš v tabulce plateb)" : ""}</label>`}
+      ${legacy ? "" : `<div class="full lbl">Způsob platby<div class="chips">${["hotove","prevod"].map(v => `<button type="button" class="chip" data-meth="${v}" aria-pressed="${R.method === v}">${PAY_KIND[v]}</button>`).join("")}</div>
+        <span class="hint">${isEetMethod(R.method) ? "Platba se objeví v tabulce „Zaevidovat do EET“." : "Na faktuře bude číslo účtu a QR kód. Platby na účet se do EET neposílají."}${noAcc ? " <b>Pro QR kód doplň číslo účtu v Nastavení → Faktura.</b>" : ""}</span></div>
+      <label class="full chk"><input type="checkbox" id="r_paid"${R.paid !== false ? " checked" : ""}${ex ? " disabled" : ""}> ${isBank(R.method) ? "Peníze už přišly na účet" : "Zaplaceno teď"}${ex ? " (změníš v tabulce plateb)" : ""}</label>
+      ${!ex && isBank(R.method) && R.paid ? bankFields(R.bank) : ""}`}
       <label>Plátce – jméno<input type="text" id="r_payer" value="${esc(R.payer)}" autocomplete="off"></label>
       <label>Datum ${legacy ? "vystavení" : "platby a vystavení"}<input type="date" id="r_date" value="${esc(R.date)}"></label>
       ${legacy ? "" : `<label class="full">Adresa plátce (nepovinné)<input type="text" id="r_paddr" value="${esc(R.payerAddr || "")}" autocomplete="off"></label>`}
@@ -1404,7 +1405,7 @@ function receiptDlg(id, sid){
     $("#r_add").onchange = () => { const s = student($("#r_add").value); if (!s) return; const wasEmpty = !R.items.length; R.items.push(rcptItem(s, R.ym)); if (wasEmpty && !R.payer) R.payer = s.parent || s.name; rederive(); if (!kindTouched && !legacy) R.kind = rcptIsFirst(R) ? "order" : "invoice"; draw(); };
     $$("#dialog [data-rk]").forEach(el => el.onclick = () => { const k = el.dataset.rk, v = el.dataset.v; R[k] = R[k].includes(v) ? R[k].filter(x => x !== v) : [...R[k], v]; touched.add(k); el.setAttribute("aria-pressed", R[k].includes(v)); });
     $$("#dialog [data-meth]").forEach(el => el.onclick = () => { R.method = el.dataset.meth; if (!paidTouched && !ex) R.paid = isEetMethod(R.method); draw(); });
-    if ($("#r_paid")) $("#r_paid").onchange = () => { R.paid = $("#r_paid").checked; paidTouched = true; };
+    if ($("#r_paid")) $("#r_paid").onchange = () => { R.paid = $("#r_paid").checked; paidTouched = true; if (isBank(R.method)) draw(); };
     $$("#dialog [data-kind]").forEach(el => el.onclick = () => { R.kind = el.dataset.kind; kindTouched = true; draw(); });
     if ($("#r_vi")) $("#r_vi").onchange = () => { R.withVi = $("#r_vi").checked; };
     $("#r_cancel").onclick = closeDlg;
@@ -1415,7 +1416,8 @@ function receiptDlg(id, sid){
       if (!R.no.trim()) R.no = nextRcptNo(R.date);
       if (S.receipts.some(r => r.id !== R.id && r.no === R.no.trim())) { $("#r_err").textContent = `Číslo ${R.no} už existuje. Změň ho.`; return null; }
       const rec = Object.assign(clone(R), {no:R.no.trim(), payer:R.payer.trim(), total:total()});
-      if (!ex && !legacy) { if (rec.paid) rec.paidDate = rec.date; }
+      if (!ex && !legacy) { if (rec.paid) rec.paidDate = rec.date;
+        if (rec.paid && isBank(rec.method) && $("#bk_name")) { rec.bank = readBank(); rec.paidDate = rec.bank.date || rec.date; } }
       commit(D => { const i = D.receipts.findIndex(r => r.id === rec.id); if (i >= 0) D.receipts[i] = rec; else D.receipts.push(rec);
         if (!ex && rec.paid && !legacy) addPayments(D, rec); });
       closeDlg(); toast(ex ? "Uloženo." : rec.paid ? `Zaplaceno, faktura ${invVs(rec.no)}.` : `Faktura ${invVs(rec.no)} vystavena, čeká na platbu.`); return rec;
@@ -1432,7 +1434,8 @@ function receiptList(ym){ return payTable(ym); }
 /* ---------- Faktury, platby a EET ---------- */
 const SUP_DEF = {name:"South East Asia - liaison, z.s.", addr:"Na Sídlišti III 411, 252 43 Průhonice", ico:"26650525", dic:"", acc:"", dph:false, due:14, note:"Spolek zapsaný ve spolkovém rejstříku vedeném Městským soudem v Praze, oddíl L, vložka 14305", issuer:""};
 const sup = () => Object.assign({}, SUP_DEF, S.settings.supplier || {});
-const PAY_KIND = {hotove:"Hotově", karta:"Kartou", qr:"QR platba", prevod:"Převodem"};
+const PAY_KIND = {hotove:"Hotově", prevod:"Na účet", qr:"Na účet", karta:"Kartou"};
+const isBank = m => m === "prevod" || m === "qr";
 const isEetMethod = m => m === "hotove" || m === "karta";
 const invVs = no => { const m = String(no || "").match(/^(\d+)\/(\d{4})$/); return m ? m[2] + m[1].padStart(3, "0") : String(no || "").replace(/\D/g, ""); };
 function czIban(acc){
@@ -1465,7 +1468,7 @@ function invoiceHtml(r, tag){
   const rows = r.items.map(i => { const s = student(i.sid), cs = s ? s.courses.map(c => course(c)?.name).filter(Boolean).join(", ") : "";
     return `<tr><td><b>Kurzovné${cs ? " – " + esc(cs) : ""}</b><div class="fa-sub">Účastník: ${esc(i.name)}</div></td><td>${esc(periodText(i.months && i.months.length ? i.months : [r.ym]) || r.period || "")}</td><td class="r">${kc(i.amount)}</td></tr>`; }).join("")
     + (r.other ? `<tr><td colspan="2">${esc(r.other)}</td><td class="r"></td></tr>` : "");
-  const spd = m === "qr" || m === "prevod" ? spdString(r) : "", qr = spd ? qrSvg(spd) : "";
+  const spd = isBank(m) ? spdString(r) : "", qr = spd ? qrSvg(spd) : "";
   const paidTxt = paid ? `Uhrazeno ${PAY_KIND[m] ? PAY_KIND[m].toLowerCase() : ""} dne ${rcptDate(r.paidDate || d)}` : "";
   return `<section class="fa">${tag ? `<div class="pd-tag">${esc(tag)}</div>` : ""}
     <div class="fa-h"><img class="fa-logo" src="logo.png" alt="SEA-l"><div class="fa-t"><h1>FAKTURA${o.dph ? " – daňový doklad" : ""}</h1><div>č. <b>${esc(invVs(r.no))}</b></div></div></div>
@@ -1474,7 +1477,7 @@ function invoiceHtml(r, tag){
         <div>${o.ico ? `IČO: ${esc(o.ico)}` : ""}${o.dic ? ` · DIČ: ${esc(o.dic)}` : ""} · ${o.dph ? "plátce DPH" : "není plátce DPH"}</div>${o.note ? `<div class="fa-sub">${esc(o.note)}</div>` : ""}</div>
       <div><div class="fa-l">Odběratel</div><div class="fa-name">${esc(r.payer)}</div>${r.payerAddr ? `<div>${esc(r.payerAddr)}</div>` : ""}</div>
       <div class="fa-info">${line("Vystaveno", rcptDate(d))}${line(o.dph ? "DUZP" : "Datum plnění", rcptDate(d))}${line("Splatnost", paid ? rcptDate(d) : rcptDate(dueDate))}
-        ${line("Úhrada", PAY_KIND[m] || "")}${line("Var. symbol", invVs(r.no))}${(m === "qr" || m === "prevod") ? line("Účet", o.acc) : ""}</div>
+        ${line("Úhrada", PAY_KIND[m] || "")}${line("Var. symbol", invVs(r.no))}${isBank(m) ? line("Účet", o.acc) : ""}</div>
     </div>
     <table class="fa-tab"><thead><tr><th>Položka</th><th>Období</th><th class="r">Částka</th></tr></thead><tbody>${rows}</tbody></table>
     <div class="fa-sum"><div class="fa-qr">${qr ? `${qr}<div class="fa-sub">QR platba</div>` : ""}</div>
@@ -1504,34 +1507,51 @@ const eetOn = date => S.demo || (date || "") >= EET_FROM;
 const eetNeeded = x => x.paid && isEetMethod(x.method) && eetOn(x.date);
 function payTable(ym){
   const all = payLog(ym), f = U.logF || "";
-  const pick = x => !f || (f === "eet" ? eetNeeded(x) && !(x.eet && x.eet.done) : f === "wait" ? !x.paid : f === "bank" ? (x.method === "qr" || x.method === "prevod") : x.method === f);
+  const pick = x => !f || (f === "eet" ? eetNeeded(x) && !(x.eet && x.eet.done) : f === "wait" ? !x.paid : f === "bank" ? isBank(x.method) : x.method === f);
   const list = all.filter(pick), sum = fn => all.filter(fn).reduce((a, x) => a + x.amount, 0);
   const todo = all.filter(x => eetNeeded(x) && !(x.eet && x.eet.done));
   let h = `<h2>Platby a EET za ${ymLabel(ym).toLowerCase()}</h2>
-    <div class="tiles small"><div class="tile"><b>${kc(sum(x => x.paid && x.method === "hotove"))}</b><span>hotově</span></div><div class="tile"><b>${kc(sum(x => x.paid && x.method === "karta"))}</b><span>kartou</span></div>
-      <div class="tile"><b>${kc(sum(x => x.paid && (x.method === "qr" || x.method === "prevod")))}</b><span>QR a převodem</span></div>
+    <div class="tiles small"><div class="tile"><b>${kc(sum(x => x.paid && x.method === "hotove"))}</b><span>hotově</span></div>
+      <div class="tile"><b>${kc(sum(x => x.paid && isBank(x.method)))}</b><span>na účet${all.some(x => !x.paid) ? ` · čeká ${kc(sum(x => !x.paid))}` : ""}</span></div>
       <div class="tile ${todo.length ? "r" : "g"}"><b>${todo.length ? pl(todo.length, "platba", "platby", "plateb") : "vše hotovo"}</b><span>${todo.length ? `čeká na zaevidování do EET · ${kc(todo.reduce((a, x) => a + x.amount, 0))}` : "zaevidováno do EET"}</span></div></div>
-    <div class="bar"><div class="chips" id="fLog">${[["","Vše"],["eet","Zaevidovat do EET"],["hotove","Hotově"],["karta","Kartou"],["bank","QR a převod"],["wait","Čeká na platbu"]].map(([v,l]) => `<button class="chip" data-v="${v}" aria-pressed="${f===v}">${l}</button>`).join("")}</div><span class="grow"></span><button class="btn" data-act="log-xlsx">Stáhnout tabulku</button></div>`;
+    <div class="bar"><div class="chips" id="fLog">${[["","Vše"],["eet","Zaevidovat do EET"],["hotove","Hotově"],["bank","Na účet"],["wait","Čeká na platbu"]].map(([v,l]) => `<button class="chip" data-v="${v}" aria-pressed="${f===v}">${l}</button>`).join("")}</div><span class="grow"></span><button class="btn" data-act="log-xlsx">Stáhnout tabulku</button></div>`;
   h += list.length ? `<div class="sheet"><div class="row head r-log"><span>Datum</span><span>Faktura</span><span>Plátce</span><span class="r">Částka</span><span>Způsob</span><span>EET</span><span></span></div>` + list.map(x => {
-    const eet = !x.paid ? `<button class="btn small" data-logpaid="${x.key}">Platba přišla</button>` : isEetMethod(x.method) && !eetOn(x.date) ? `<span class="sub">před EET</span>` : !isEetMethod(x.method) ? (x.method ? `<span class="sub">neeviduje se</span>` : `<span class="sub">doplň způsob</span>`)
-      : x.eet && x.eet.done ? `<button class="pill good linkpill" data-logeet="${x.key}" title="Upravit">✓ zaevidováno${x.eet.code ? " · " + esc(x.eet.code) : ""}</button>` : `<button class="btn small warnbtn" data-logeet="${x.key}">Zaevidovat</button>`;
+    const eet = !x.paid ? `<button class="btn small primary" data-logpaid="${x.key}">Potvrdit platbu</button>` : isEetMethod(x.method) && !eetOn(x.date) ? `<span class="sub">před EET</span>` : !isEetMethod(x.method) ? (x.method ? `<span class="sub">neeviduje se</span>` : `<span class="sub">doplň způsob</span>`)
+      : x.eet && x.eet.done ? `<button class="pill good linkpill" data-logeet="${x.key}" title="Upravit">✓ ${esc(x.eet.at ? dateLabel(x.eet.at) : "zaevidováno")}${x.eet.code ? " · " + esc(x.eet.code) : ""}</button>` : `<button class="btn small warnbtn" data-logeet="${x.key}">Zaevidovat</button>`;
     return `<div class="row r-log${x.rec ? " click" : ""}"${x.rec ? ` data-rcpt="${x.rec.id}" tabindex="0" role="button"` : ""}><span class="num">${x.date ? dateLabel(x.date) : "—"}</span><span class="num">${x.no ? esc(x.rec.method ? invVs(x.no) : x.no) : `<span class="sub">bez faktury</span>`}</span>
-      <span><span class="name">${esc(x.payer)}</span>${x.kids && x.kids !== x.payer ? `<div class="sub">${esc(x.kids)}</div>` : ""}</span><span class="money name r">${kc(x.amount)}</span>
-      <span>${x.paid ? esc(PAY_KIND[x.method] || "—") : `<span class="pill warn">čeká · ${esc(PAY_KIND[x.method] || "")}</span>`}</span><span>${eet}</span>
+      <span><span class="name">${esc(x.payer)}</span>${x.kids && x.kids !== x.payer ? `<div class="sub">${esc(x.kids)}</div>` : ""}${x.rec && x.rec.bank && (x.rec.bank.name || x.rec.bank.acc) ? `<div class="sub">z účtu: ${esc([x.rec.bank.name, x.rec.bank.acc].filter(Boolean).join(" · "))}</div>` : ""}</span><span class="money name r">${kc(x.amount)}</span>
+      <span>${x.paid ? esc(PAY_KIND[x.method] || "—") : `<span class="pill warn">čeká na platbu</span>`}</span><span>${eet}</span>
       <span>${x.rec ? `<button class="btn small" data-rprint="${x.rec.id}">Vytisknout</button>` : ""}</span></div>`; }).join("") + `</div>`
     : `<div class="sheet"><div class="empty">${all.length ? "Nic neodpovídá filtru." : "Zatím žádné platby. Platbu zapíšeš tlačítkem „Zaplatit“ u dítěte."}</div></div>`;
-  return h + `<p class="hint">Platby hotově a kartou je potřeba zaevidovat do EET (třeba v aplikaci MOJE eet). Po zaevidování klikni na „Zaevidovat“ a případně si opiš kód z EET. Platby QR kódem a převodem se do EET neposílají.</p>`;
+  return h + `<p class="hint">Platby hotově je potřeba zaevidovat do EET (třeba v aplikaci MOJE eet). Po zaevidování klikni u platby na „Zaevidovat“, zkontroluj datum (předvyplní se dnešek) a zapiš kód z EET. Kliknutím na zelený štítek jde obojí kdykoli opravit. Platby na účet se do EET neposílají. Když platba na účet přijde, klikni u ní na „Potvrdit platbu“ a doplň, z jakého účtu přišla.</p>`;
 }
 function logRow(key){ return payLog(U.ym).find(x => x.key === key); }
+const bankFields = b => `<label>Jméno (majitel účtu)<input type="text" id="bk_name" value="${esc(b?.name || "")}" autocomplete="off"></label>
+      <label>Datum přijetí platby<input type="date" id="bk_date" value="${esc(b?.date || todayStr)}"></label>
+      <label class="full">Číslo účtu, ze kterého platba přišla<input type="text" id="bk_acc" value="${esc(b?.acc || "")}" placeholder="např. 123456789/0800" autocomplete="off"></label>`;
+const readBank = () => ({name:$("#bk_name").value.trim(), date:$("#bk_date").value || todayStr, acc:$("#bk_acc").value.trim()});
+function confirmPayDlg(key){
+  const x = logRow(key); if (!x || !x.rec) return;
+  openDlg(`<h3 id="dlgTitle">Potvrdit platbu na účet</h3><p><b>${esc(x.payer)}</b>${x.kids && x.kids !== x.payer ? ` (${esc(x.kids)})` : ""} · ${kc(x.amount)} · faktura ${esc(invVs(x.no))}</p>
+    <form class="form" id="f" novalidate>${bankFields({name:x.payer})}</form><p class="err" id="bk_err"></p>
+    <div class="actions"><button class="btn" id="bk_cancel">Zavřít</button><button class="btn primary" id="bk_ok">Potvrdit platbu</button></div>`, "#bk_name");
+  $("#bk_cancel").onclick = closeDlg;
+  $("#bk_ok").onclick = () => { const b = readBank();
+    commit(D => { const r = D.receipts.find(z => z.id === x.rec.id); if (!r || r.paid) return; r.paid = true; r.paidDate = b.date; r.bank = b; addPayments(D, r); });
+    closeDlg(); toast("Platba potvrzena."); };
+  $("#f").onsubmit = e => { e.preventDefault(); $("#bk_ok").click(); };
+}
 function eetDlg(key){
   const x = logRow(key); if (!x) return;
-  openDlg(`<h3 id="dlgTitle">Zaevidováno do EET</h3><p><b>${esc(x.payer)}</b> · ${kc(x.amount)} · ${esc(PAY_KIND[x.method] || "")} · ${x.date ? esc(rcptDate(x.date)) : ""}</p>
-    <form class="form" id="f" novalidate><label class="full">Kód z EET (nepovinné)<input type="text" id="ee_code" value="${esc(x.eet?.code || "")}" placeholder="např. kód účtenky z MOJE eet" autocomplete="off"></label></form>
-    <div class="actions">${x.eet && x.eet.done ? `<button class="btn danger left" id="ee_undo">Zrušit označení</button>` : ""}<button class="btn" id="ee_cancel">Zavřít</button><button class="btn primary" id="ee_ok">Označit jako zaevidované</button></div>`, "#ee_code");
+  openDlg(`<h3 id="dlgTitle">${x.eet && x.eet.done ? "Zaevidováno do EET" : "Zaevidovat do EET"}</h3><p><b>${esc(x.payer)}</b> · ${kc(x.amount)} · ${esc(PAY_KIND[x.method] || "")} · ${x.date ? esc(rcptDate(x.date)) : ""}</p>
+    <form class="form" id="f" novalidate><label>Datum zaevidování<input type="date" id="ee_date" value="${esc(x.eet?.at || todayStr)}"></label>
+      <label>Kód z EET<input type="text" id="ee_code" value="${esc(x.eet?.code || "")}" placeholder="kód z MOJE eet" autocomplete="off"></label>
+      <label class="full">Poznámka (nepovinné)<input type="text" id="ee_note" value="${esc(x.eet?.note || "")}" autocomplete="off"></label></form>
+    <div class="actions">${x.eet && x.eet.done ? `<button class="btn danger left" id="ee_undo">Zrušit označení</button>` : ""}<button class="btn" id="ee_cancel">Zavřít</button><button class="btn primary" id="ee_ok">${x.eet && x.eet.done ? "Uložit" : "Zaevidováno"}</button></div>`, "#ee_code");
   const setEet = val => commit(D => { if (x.rec) { const r = D.receipts.find(z => z.id === x.rec.id); if (r) { if (val) r.eet = val; else delete r.eet; } }
     else { const p = (D.payments[U.ym] || {})[x.sid]; if (p) { if (val) p.eet = val; else delete p.eet; } } });
   $("#ee_cancel").onclick = closeDlg;
-  $("#ee_ok").onclick = () => { setEet({done:true, at:todayStr, code:$("#ee_code").value.trim()}); closeDlg(); toast("Označeno jako zaevidované."); };
+  $("#ee_ok").onclick = () => { setEet({done:true, at:$("#ee_date").value || todayStr, code:$("#ee_code").value.trim(), note:$("#ee_note").value.trim()}); closeDlg(); toast(x.eet && x.eet.done ? "Uloženo." : "Označeno jako zaevidované."); };
   $("#f").onsubmit = e => { e.preventDefault(); $("#ee_ok").click(); };
   if ($("#ee_undo")) $("#ee_undo").onclick = () => { setEet(null); closeDlg(); };
 }
@@ -1539,15 +1559,15 @@ function addPayments(D, rec){
   rec.items.forEach(it => { const s = D.students.find(x => x.id === it.sid); if (!s || !(Number(it.amount) > 0)) return;
     const m = D.payments[rec.ym] || (D.payments[rec.ym] = {}), p = m[s.id] || (m[s.id] = {});
     if (p.price === undefined || p.price === "") p.price = priceOf(s, rec.ym);
-    p.paid = (Number(p.paid) || 0) + Number(it.amount); p.method = rec.method === "qr" ? "prevod" : rec.method; p.date = rec.paidDate || rec.date; });
+    p.paid = (Number(p.paid) || 0) + Number(it.amount); p.method = isBank(rec.method) ? "prevod" : rec.method; p.date = rec.paidDate || rec.date; });
 }
 async function exportLog(all){
   let XLSX; try { XLSX = await loadXLSX(); } catch (e) { return toast(e.message); }
   const yms = all ? [...new Set([...S.receipts.map(r => r.ym || String(r.date || "").slice(0,7)), ...Object.keys(S.payments)])].filter(Boolean).sort() : [U.ym];
   const rows = yms.flatMap(ym => payLog(ym).reverse().map(x => [x.date, x.no ? invVs(x.no) : "bez faktury", x.payer, x.kids, x.amount, PAY_KIND[x.method] || "", x.paid ? "zaplaceno" : "čeká na platbu",
-    !x.paid ? "" : eetNeeded(x) ? (x.eet && x.eet.done ? "zaevidováno" : "ZAEVIDOVAT") : isEetMethod(x.method) ? "před EET" : "neeviduje se", x.eet?.code || "", ym]));
-  const ws = XLSX.utils.aoa_to_sheet([["Datum","Faktura","Plátce","Děti","Částka","Způsob","Stav","EET","Kód EET","Za měsíc"], ...rows]);
-  ws["!cols"] = [12,12,26,30,10,12,14,14,18,10].map(w => ({wch:w}));
+    !x.paid ? "" : eetNeeded(x) ? (x.eet && x.eet.done ? "zaevidováno" : "ZAEVIDOVAT") : isEetMethod(x.method) ? "před EET" : "neeviduje se", x.eet?.at || "", x.eet?.code || "", ym]));
+  const ws = XLSX.utils.aoa_to_sheet([["Datum","Faktura","Plátce","Děti","Částka","Způsob","Stav","EET","Zaevidováno dne","Kód EET","Za měsíc"], ...rows]);
+  ws["!cols"] = [12,12,26,30,10,12,14,14,14,18,10].map(w => ({wch:w}));
   const wb = XLSX.utils.book_new(); XLSX.utils.book_append_sheet(wb, ws, "Platby a EET");
   XLSX.writeFile(wb, `Platby_EET_${all ? "vse" : U.ym}.xlsx`);
 }
@@ -1859,7 +1879,7 @@ async function exportExcel(){
   add("Doklady", ["Číslo","Datum vystavení","Plátce","Účastníci","Částka","Variabilní symbol","Kurz","Za měsíc"],
     [...S.receipts].sort((a, b) => String(a.date).localeCompare(String(b.date))).map(r => [r.no, r.date || "", r.payer || "", r.items.map(i => i.name).join(" + "), Number(r.total) || 0, r.vs.join(", "), [...r.codes, ...r.douc.map(d => "DOUČ " + d), r.other].filter(Boolean).join(", "), r.ym || ""]), [10,12,26,30,10,10,18,9]);
   { const yms = [...new Set([...S.receipts.map(r => r.ym || String(r.date || "").slice(0,7)), ...Object.keys(S.payments)])].filter(Boolean).sort();
-    add("Platby a EET", ["Datum","Faktura","Plátce","Děti","Částka","Způsob","Stav","EET","Kód EET","Za měsíc"], yms.flatMap(ym => payLog(ym).reverse().map(x => [x.date, x.no ? (x.rec && x.rec.method ? invVs(x.no) : x.no) : "bez faktury", x.payer, x.kids, x.amount, PAY_KIND[x.method] || "", x.paid ? "zaplaceno" : "čeká na platbu", !x.paid ? "" : eetNeeded(x) ? (x.eet && x.eet.done ? "zaevidováno" : "ZAEVIDOVAT") : isEetMethod(x.method) ? "před EET" : "neeviduje se", x.eet?.code || "", ym])), [12,12,26,30,10,12,14,14,18,10]); }
+    add("Platby a EET", ["Datum","Faktura","Plátce","Děti","Částka","Způsob","Stav","EET","Zaevidováno dne","Kód EET","Za měsíc"], yms.flatMap(ym => payLog(ym).reverse().map(x => [x.date, x.no ? (x.rec && x.rec.method ? invVs(x.no) : x.no) : "bez faktury", x.payer, x.kids, x.amount, PAY_KIND[x.method] || "", x.paid ? "zaplaceno" : "čeká na platbu", !x.paid ? "" : eetNeeded(x) ? (x.eet && x.eet.done ? "zaevidováno" : "ZAEVIDOVAT") : isEetMethod(x.method) ? "před EET" : "neeviduje se", x.eet?.at || "", x.eet?.code || "", ym])), [12,12,26,30,10,12,14,14,14,18,10]); }
   add("Výdaje", ["ID","Datum","Kategorie","Učitel","Částka","Za měsíc","Poznámka"],
     [...S.expenses].sort((a, b) => String(a.date).localeCompare(String(b.date))).map(e => [e.id, e.date || "", e.category || "", e.teacherId ? tName(e.teacherId) : "", Number(e.amount) || 0, e.forYm || "", e.note || ""]), [12,11,15,22,10,9,36]);
   X.writeFile(wb, `evidence-${todayStr}.xlsx`, {compression:true});
@@ -2063,8 +2083,7 @@ document.addEventListener("click", e => {
     return commit(D => { const day = D.attendance[U.date] || (D.attendance[U.date] = {}), rec = day[c.id] || (day[c.id] = {marks:{}, note:"", teacherIds:[...cT(c)]});
       enrolled(c).forEach(s => { if (!(r.marks||{})[s.id]) rec.marks[s.id] = "P"; }); }); }
   if (t.dataset.logeet) return eetDlg(t.dataset.logeet);
-  if (t.dataset.logpaid) { const x = logRow(t.dataset.logpaid); if (!x || !x.rec) return; const day = todayStr;
-    commit(D => { const r = D.receipts.find(z => z.id === x.rec.id); if (!r) return; r.paid = true; r.paidDate = day; addPayments(D, r); }); return toast("Platba zapsána."); }
+  if (t.dataset.logpaid) return confirmPayDlg(t.dataset.logpaid);
   if (t.closest("#fLog") && t.dataset.v !== undefined) { U.logF = t.dataset.v; return render(); }
   if (t.dataset.rprint) { const r = S.receipts.find(x => x.id === t.dataset.rprint); if (r) printReceipt(r, true); return; }
   if (t.dataset.rcpt) return receiptDlg(t.dataset.rcpt);
