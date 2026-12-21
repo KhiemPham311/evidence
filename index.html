@@ -1523,7 +1523,7 @@ function payTable(ym){
       <span>${x.paid ? esc(PAY_KIND[x.method] || "—") : `<span class="pill warn">čeká na platbu</span>`}</span><span>${eet}</span>
       <span>${x.rec ? `<button class="btn small" data-rprint="${x.rec.id}">Vytisknout</button>` : ""}</span></div>`; }).join("") + `</div>`
     : `<div class="sheet"><div class="empty">${all.length ? "Nic neodpovídá filtru." : "Zatím žádné platby. Platbu zapíšeš tlačítkem „Zaplatit“ u dítěte."}</div></div>`;
-  return h + `<p class="hint">Platby hotově je potřeba zaevidovat do EET (třeba v aplikaci MOJE eet). Po zaevidování klikni u platby na „Zaevidovat“, zkontroluj datum (předvyplní se dnešek) a zapiš kód z EET. Kliknutím na zelený štítek jde obojí kdykoli opravit. Platby na účet se do EET neposílají. Když platba na účet přijde, klikni u ní na „Potvrdit platbu“ a doplň, z jakého účtu přišla.</p>`;
+  return h + `<p class="hint">Platby hotově je potřeba zaevidovat do EET (třeba v aplikaci MOJE eet). Po zaevidování klikni u platby na „Zaevidovat“, zkontroluj datum (předvyplní se datum platby) a zapiš kód z EET. Kliknutím na zelený štítek jde obojí kdykoli opravit. Platby na účet se do EET neposílají. Když platba na účet přijde, klikni u ní na „Potvrdit platbu“ a doplň, z jakého účtu přišla.</p>`;
 }
 function logRow(key){ return payLog(U.ym).find(x => x.key === key); }
 const bankFields = b => `<label>Jméno (majitel účtu)<input type="text" id="bk_name" value="${esc(b?.name || "")}" autocomplete="off"></label>
@@ -1544,7 +1544,7 @@ function confirmPayDlg(key){
 function eetDlg(key){
   const x = logRow(key); if (!x) return;
   openDlg(`<h3 id="dlgTitle">${x.eet && x.eet.done ? "Zaevidováno do EET" : "Zaevidovat do EET"}</h3><p><b>${esc(x.payer)}</b> · ${kc(x.amount)} · ${esc(PAY_KIND[x.method] || "")} · ${x.date ? esc(rcptDate(x.date)) : ""}</p>
-    <form class="form" id="f" novalidate><label>Datum zaevidování<input type="date" id="ee_date" value="${esc(x.eet?.at || todayStr)}"></label>
+    <form class="form" id="f" novalidate><label>Datum zaevidování (= datum platby)<input type="date" id="ee_date" value="${esc(x.eet?.at || x.date || todayStr)}"></label>
       <label>Kód z EET<input type="text" id="ee_code" value="${esc(x.eet?.code || "")}" placeholder="kód z MOJE eet" autocomplete="off"></label>
       <label class="full">Poznámka (nepovinné)<input type="text" id="ee_note" value="${esc(x.eet?.note || "")}" autocomplete="off"></label></form>
     <div class="actions">${x.eet && x.eet.done ? `<button class="btn danger left" id="ee_undo">Zrušit označení</button>` : ""}<button class="btn" id="ee_cancel">Zavřít</button><button class="btn primary" id="ee_ok">${x.eet && x.eet.done ? "Uložit" : "Zaevidováno"}</button></div>`, "#ee_code");
