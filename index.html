@@ -659,7 +659,7 @@ function demoData(){
     d.students.forEach((s,i) => { if (s.status === "neaktivni" && m === 0) return;
       const price = s.courses.reduce((a,c) => a + C.find(x => x.id === c).price, 0), r = rnd();
       const paid = m < 0 ? (r < .93 ? price : Math.round(price/2)) : (r < .55 ? price : r < .7 ? Math.round(price/2) : 0);
-      d.payments[ym][s.id] = {price, paid: paid || "", method: r < .6 ? "prevod" : "hotove", date: paid ? `${ym}-${pad(2 + Math.floor(r*8))}` : ""}; });
+      d.payments[ym][s.id] = {price, paid: paid || "", method: r < .45 ? "prevod" : r < .55 ? "karta" : "hotove", date: paid ? `${ym}-${pad(2 + Math.floor(r*8))}` : ""}; });
     const last = m === 0 ? Number(todayStr.slice(8)) - 1 : daysIn(ym);
     for (let day = 1; day <= last; day++) { const ds = `${ym}-${pad(day)}`;
       C.forEach(c => { if (!c.days.includes(dowOf(ds))) return;
@@ -672,6 +672,29 @@ function demoData(){
     d.expenses.push({id:uid(), date:`${ym}-15`, category:"Energie a účty", teacherId:"", amount:3200 + Math.round(rnd()*400), note:""});
     d.expenses.push({id:uid(), date:`${ym}-10`, category:"Pomůcky", teacherId:"", amount:800 + Math.round(rnd()*900), note:"Sešity, pastelky"});
   }
+  /* převod nezaplacené půlky z minulého měsíce */
+  const prev = shiftYm(todayYm, -1);
+  d.students.filter(s => s.status !== "neaktivni").filter(s => { const p = d.payments[prev][s.id]; return p && Number(p.paid) && Number(p.paid) < p.price; }).slice(0, 2).forEach(s => {
+    const p = d.payments[prev][s.id], q = d.payments[todayYm][s.id], left = p.price - Number(p.paid); p.carriedOut = left; q.carryIn = {[prev]: left}; if (q.paid) q.paid = Number(q.paid) + left; });
+  /* faktury k zaplaceným platbám */
+  d.settings.supplier = {name:"Ukázkové centrum doučování, z.s.", addr:"Ukázková 12, 140 00 Praha 4", ico:"12345678", dic:"", acc:"2000123456/2010", dph:false, due:14, note:"Ukázková data – smyšlený dodavatel", issuer:"Jana Nováková"};
+  const seen = new Set(), all = [];
+  Object.entries(d.payments).forEach(([ym, m]) => Object.entries(m).forEach(([sid, p]) => { if (Number(p.paid) > 0) all.push({ym, sid, p}); }));
+  all.sort((a, b) => a.p.date.localeCompare(b.p.date));
+  const per = {};
+  all.forEach(({ym, sid, p}, i) => { const s = d.students.find(x => x.id === sid), y = p.date.slice(0,4); per[y] = (per[y] || 0) + 1;
+    const method = p.method === "prevod" ? "qr" : p.method, months = [...Object.keys(p.carryIn || {}), ym];
+    const r = {id:uid(), no:`${String(per[y]).padStart(3,"0")}/${y}`, date:p.date, paidDate:p.date, ym, payer:s.parent || s.name, payerAddr:"", payerBirth:"", birth:"",
+      items:[{sid, name:s.name, amount:Number(p.paid), months}], codes:[], douc:[], other:"", vs:[], city:"Praha", room:"", start:"", end:"", hours:"", days:"", period:periodText(months),
+      kind: seen.has(sid) ? "invoice" : "order", method, paid:true, total:Number(p.paid)};
+    seen.add(sid);
+    if (isEetMethod(method) && (ym < todayYm || i % 3)) r.eet = {done:true, at:p.date, code: ym < todayYm || i % 2 ? `EET-${(100000 + i * 7919) % 900000 + 100000}` : ""};
+    d.receipts.push(r); });
+  /* dvě vystavené QR faktury, které ještě čekají na platbu */
+  d.students.filter(s => s.status !== "neaktivni" && !Number(d.payments[todayYm][s.id]?.paid)).slice(0, 2).forEach(s => { const y = todayStr.slice(0,4); per[y] = (per[y] || 0) + 1;
+    const amt = d.payments[todayYm][s.id].price;
+    d.receipts.push({id:uid(), no:`${String(per[y]).padStart(3,"0")}/${y}`, date:todayStr, ym:todayYm, payer:s.parent || s.name, payerAddr:"", payerBirth:"", birth:"", items:[{sid:s.id, name:s.name, amount:amt, months:[todayYm]}],
+      codes:[], douc:[], other:"", vs:[], city:"Praha", room:"", start:"", end:"", hours:"", days:"", period:periodText([todayYm]), kind:"invoice", method:"qr", paid:false, total:amt}); });
   d.updatedAt = new Date().toISOString();
   return d;
 }
@@ -1472,12 +1495,13 @@ function payLog(ym){
     kids:r.items.map(i => i.name).join(" + "), amount:Number(r.total) || r.items.reduce((a, i) => a + (Number(i.amount) || 0), 0),
     method:r.method || (r.kind === "order" || r.kind === "receipt" || !r.kind ? "hotove" : ""), paid:r.paid !== false, eet:r.eet || null, legacy:!r.method}));
   Object.entries(S.payments[ym] || {}).forEach(([sid, p]) => { const s = student(sid), paid = Number(p.paid) || 0; if (!s || !paid) return;
-    const inv = rows.filter(x => x.paid && x.rec.items.some(i => i.sid === sid)).reduce((a, x) => a + (Number(x.rec.items.find(i => i.sid === sid).amount) || 0), 0);
+    const inv = rows.filter(x => x.paid && x.rec && x.rec.items.some(i => i.sid === sid)).reduce((a, x) => a + (Number(x.rec.items.find(i => i.sid === sid).amount) || 0), 0);
     if (paid - inv > 0) rows.push({key:"p:" + sid, sid, date:p.date || "", no:"", payer:s.name, kids:"", amount:paid - inv, method:p.method || "", paid:true, eet:p.eet || null, noInvoice:true}); });
   return rows.sort((a, b) => String(b.date).localeCompare(String(a.date)) || String(b.no).localeCompare(String(a.no), "cs", {numeric:true}));
 }
 const EET_FROM = "2027-01-01";
-const eetNeeded = x => x.paid && isEetMethod(x.method) && (x.date || "") >= EET_FROM;
+const eetOn = date => S.demo || (date || "") >= EET_FROM;
+const eetNeeded = x => x.paid && isEetMethod(x.method) && eetOn(x.date);
 function payTable(ym){
   const all = payLog(ym), f = U.logF || "";
   const pick = x => !f || (f === "eet" ? eetNeeded(x) && !(x.eet && x.eet.done) : f === "wait" ? !x.paid : f === "bank" ? (x.method === "qr" || x.method === "prevod") : x.method === f);
@@ -1489,7 +1513,7 @@ function payTable(ym){
       <div class="tile ${todo.length ? "r" : "g"}"><b>${todo.length ? pl(todo.length, "platba", "platby", "plateb") : "vše hotovo"}</b><span>${todo.length ? `čeká na zaevidování do EET · ${kc(todo.reduce((a, x) => a + x.amount, 0))}` : "zaevidováno do EET"}</span></div></div>
     <div class="bar"><div class="chips" id="fLog">${[["","Vše"],["eet","Zaevidovat do EET"],["hotove","Hotově"],["karta","Kartou"],["bank","QR a převod"],["wait","Čeká na platbu"]].map(([v,l]) => `<button class="chip" data-v="${v}" aria-pressed="${f===v}">${l}</button>`).join("")}</div><span class="grow"></span><button class="btn" data-act="log-xlsx">Stáhnout tabulku</button></div>`;
   h += list.length ? `<div class="sheet"><div class="row head r-log"><span>Datum</span><span>Faktura</span><span>Plátce</span><span class="r">Částka</span><span>Způsob</span><span>EET</span><span></span></div>` + list.map(x => {
-    const eet = !x.paid ? `<button class="btn small" data-logpaid="${x.key}">Platba přišla</button>` : isEetMethod(x.method) && (x.date || "") < EET_FROM ? `<span class="sub">před EET</span>` : !isEetMethod(x.method) ? (x.method ? `<span class="sub">neeviduje se</span>` : `<span class="sub">doplň způsob</span>`)
+    const eet = !x.paid ? `<button class="btn small" data-logpaid="${x.key}">Platba přišla</button>` : isEetMethod(x.method) && !eetOn(x.date) ? `<span class="sub">před EET</span>` : !isEetMethod(x.method) ? (x.method ? `<span class="sub">neeviduje se</span>` : `<span class="sub">doplň způsob</span>`)
       : x.eet && x.eet.done ? `<button class="pill good linkpill" data-logeet="${x.key}" title="Upravit">✓ zaevidováno${x.eet.code ? " · " + esc(x.eet.code) : ""}</button>` : `<button class="btn small warnbtn" data-logeet="${x.key}">Zaevidovat</button>`;
     return `<div class="row r-log${x.rec ? " click" : ""}"${x.rec ? ` data-rcpt="${x.rec.id}" tabindex="0" role="button"` : ""}><span class="num">${x.date ? dateLabel(x.date) : "—"}</span><span class="num">${x.no ? esc(x.rec.method ? invVs(x.no) : x.no) : `<span class="sub">bez faktury</span>`}</span>
       <span><span class="name">${esc(x.payer)}</span>${x.kids && x.kids !== x.payer ? `<div class="sub">${esc(x.kids)}</div>` : ""}</span><span class="money name r">${kc(x.amount)}</span>
