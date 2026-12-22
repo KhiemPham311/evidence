@@ -659,25 +659,28 @@ function paintSync(){
    Ukázková data
    ========================================================= */
 function demoData(){
-  const d = blank(); d.demo = true; d.settings.name = "Evidence doučování (ukázka)"; d.settings.startYm = shiftYm(todayYm, -2);
+  const d = blank(); d.demo = true; d.settings.groups = [...d.settings.groups, "Páťáci", "Šesťáci", "Sedmáci", "Deváťáci"]; d.settings.name = "Evidence doučování (ukázka)"; d.settings.startYm = shiftYm(todayYm, -2);
   const rnd = (() => { let x = 7; return () => (x = (x * 16807) % 2147483647) / 2147483647; })();
-  const T = [["Jana Nováková",250,"777 100 200"],["Linh Tranová",280,"777 300 400"],["Petr Dvořák",230,"777 500 600"]].map(([name,rate,phone]) => ({id:uid(), name, rate, phone, email:"", note:"", active:true}));
+  const T = [["Jana Nováková",250,"777 100 200",1],["Linh Tranová",280,"777 300 400",1],["Petr Dvořák",230,"777 500 600",1],["Martin Svoboda",320,"777 700 800",2],["Thu Hà Nguyenová",300,"777 900 100",2]].map(([name,rate,phone,stage]) => ({id:uid(), name, rate, phone, email:"", note:"", active:true, stage}));
   const C = [
     ["Předškoláci A", 0, [1,3], "15:00","16:30", 8, 4500, "Učebna 1"],
     ["Prvňáci", 1, [1,3], "16:30","18:00", 10, 4500, "Učebna 1"],
     ["Druháci", 1, [2,4], "15:00","16:30", 10, 5000, "Učebna 2"],
     ["Třeťáci a čtvrťáci", 2, [2,4], "16:30","18:00", 12, 5000, "Učebna 2"],
     ["Čeština pro začátečníky", 0, [5], "16:30","18:00", 8, 2500, "Učebna 1"],
-    ["Individuální matematika", 2, [5], "15:00","16:00", 1, 3000, "Kancelář"]
-  ].map(([name,t,days,start,end,capacity,price,room]) => ({id:uid(), name, teacherIds:[T[t].id], days, start, end, capacity, price, room, note:"", active:true, since: shiftYm(todayYm,-2) + "-01"}));
+    ["Individuální matematika", 2, [5], "15:00","16:00", 1, 3000, "Kancelář"],
+    ["5. třída – čeština", 4, [1,3], "15:00","16:30", 10, 5000, "Učebna 3", 2],
+    ["6.–7. třída – matematika", 3, [2,4], "15:00","16:30", 10, 5500, "Učebna 3", 2],
+    ["Přijímačky 9. třída", 3, [5], "15:00","17:00", 8, 6000, "Učebna 3", 2]
+  ].map(([name,t,days,start,end,capacity,price,room,stage]) => ({id:uid(), name, teacherIds:[T[t].id], days, start, end, capacity, price, room, note:"", active:true, stage: stage || 1, since: shiftYm(todayYm,-2) + "-01"}));
   const first = ["Anh","Bao","Linh","Minh","Tuan","Hoa","Duc","Mai","Long","Vy","Nam","Thu","Khanh","Lan","Quang","Ngoc","Huy","Trang","Phuong","Son","Ema","Adam","Sofie","Jakub","Nela","Tomáš","Julie","Ondra","Klára","Viet"];
   const last = ["Nguyen","Tran","Le","Pham","Hoang","Vu","Dang","Bui","Do","Ngo"];
-  const grpFor = ci => ["Předškoláci","Prvňáci","Druháci","Třeťáci","Individuální","Čtvrťáci"][ci];
-  const plan = [[0,7],[1,10],[2,8],[3,12],[4,5],[5,1]];
+  const grpFor = ci => ["Předškoláci","Prvňáci","Druháci","Třeťáci","Individuální","Čtvrťáci","Páťáci","Šesťáci","Deváťáci"][ci];
+  const plan = [[0,7],[1,10],[2,8],[3,12],[4,5],[5,1],[6,8],[7,9],[8,6]];
   let k = 0;
   plan.forEach(([ci,n]) => { for (let i = 0; i < n; i++, k++) {
-    const g = ci === 3 ? (i % 2 ? "Čtvrťáci" : "Třeťáci") : ci === 4 ? "Individuální" : grpFor(ci);
-    d.students.push({id:uid(), name:`${first[k % first.length]} ${last[(k + Math.floor(k / first.length) * 3) % last.length]}`, group:g, status:"aktivni", inactiveFrom:"", from:"", parent:`Rodič ${last[(k*3) % last.length]}`, phone:`77${pad(k)} ${100+k} ${200+k}`, email:"", price:0, note:"", courses:[C[ci].id]}); } });
+    const g = ci === 3 ? (i % 2 ? "Čtvrťáci" : "Třeťáci") : ci === 7 ? (i % 2 ? "Sedmáci" : "Šesťáci") : ci === 4 ? "Individuální" : grpFor(ci);
+    d.students.push({id:uid(), name:`${first[k % first.length]} ${last[(k + Math.floor(k / first.length) * 3) % last.length]}`, group:g, status:"aktivni", inactiveFrom:"", from:"", parent:`Rodič ${last[(k*3) % last.length]}`, phone:`77${pad(k)} ${100+k} ${200+k}`, email:"", price:0, note:"", courses:[C[ci].id], stage:C[ci].stage}); } });
   d.students.push({id:uid(), name:"Hana Ngo", group:"Druháci", status:"neaktivni", inactiveFrom:todayYm, from:"", parent:"", phone:"", email:"", price:0, note:"Odhlášena, stěhování", courses:[C[2].id]});
   d.teachers = T; d.courses = C;
   for (let m = -2; m <= 0; m++) {
@@ -696,7 +699,8 @@ function demoData(){
     if (m < 0) T.forEach(t => d.expenses.push({id:uid(), date:`${shiftYm(ym,1)}-05`, category:"Lektor", teacherId:t.id, amount:Math.round((lt[t.id]||0) * t.rate), note:`Výplata za ${ymLabel(ym).toLowerCase()}`, forYm:ym}));
     d.expenses.push({id:uid(), date:`${ym}-01`, category:"Nájem", teacherId:"", amount:18000, note:"Učebny Vimbau"});
     d.expenses.push({id:uid(), date:`${ym}-15`, category:"Energie a účty", teacherId:"", amount:3200 + Math.round(rnd()*400), note:""});
-    d.expenses.push({id:uid(), date:`${ym}-10`, category:"Pomůcky", teacherId:"", amount:800 + Math.round(rnd()*900), note:"Sešity, pastelky"});
+    d.expenses.push({id:uid(), date:`${ym}-10`, category:"Pomůcky", teacherId:"", amount:800 + Math.round(rnd()*900), note:"Sešity, pastelky", stage:1});
+    d.expenses.push({id:uid(), date:`${ym}-12`, category:"Pomůcky", teacherId:"", amount:600 + Math.round(rnd()*700), note:"Učebnice matematiky, testy na přijímačky", stage:2});
   }
   /* převod nezaplacené půlky z minulého měsíce */
   const prev = shiftYm(todayYm, -1);
