@@ -55,6 +55,13 @@ header{background:var(--head);border-bottom:1px solid var(--line)}
 .sync i{width:8px;height:8px;border-radius:50%;background:var(--muted);display:inline-block}
 .sync.ok i{background:var(--good)} .sync.busy i{background:var(--mango)} .sync.err i{background:var(--bad)}
 nav{display:flex;gap:6px;overflow-x:auto;padding-bottom:12px;scrollbar-width:none}
+.stagebar{display:flex;gap:4px;align-items:center;margin:0 0 10px;flex-wrap:wrap}
+.stagebar button{border:1px solid var(--line);background:rgba(255,255,255,.55);color:var(--ink);font:inherit;font-weight:700;font-size:.86rem;padding:6px 14px;border-radius:999px;cursor:pointer}
+.stagebar button[aria-pressed="true"]{background:var(--ink);color:var(--surface);border-color:var(--ink)}
+.stg-t tr.tot td{border-top:2px solid var(--ink);font-weight:700}.sheet.scroll{overflow-x:auto}
+.stagebar .stagenote{display:none;font-size:.82rem;color:var(--muted);margin-left:8px}
+.stagebar.shared button{opacity:.45}.stagebar.shared .stagenote{display:inline}
+.stg{display:inline-block;font-size:.7rem;font-weight:700;padding:1px 6px;border-radius:999px;background:var(--soft,rgba(0,0,0,.06));color:var(--muted);margin-left:6px;vertical-align:middle}
 nav::-webkit-scrollbar{display:none}
 nav a{color:var(--ink);text-decoration:none;padding:8px 14px;border-radius:3px;font-weight:600;font-size:.9rem;letter-spacing:.04em;white-space:nowrap;background:rgba(255,255,255,.55)}
 nav a:hover{background:var(--surface)}
@@ -129,7 +136,7 @@ details.full summary{cursor:pointer;font-weight:600;padding:6px 0}.form.inner{ma
 .fa-info{display:flex;flex-direction:column;gap:.6mm;border-left:1px solid #ccc;padding-left:4mm}.fa-kv{display:flex;justify-content:space-between;gap:3mm}.fa-kv span{color:#555}
 .fa-tab{width:100%;border-collapse:collapse;margin-bottom:2mm}.fa-tab th{text-align:left;font-size:7.5pt;letter-spacing:.08em;text-transform:uppercase;color:#666;border-bottom:1.5px solid #111;padding:1mm}.fa-tab td{padding:1.5mm 1mm;border-bottom:1px solid #ddd;vertical-align:top}.fa-tab .r{text-align:right;white-space:nowrap}
 .fa-sub{font-size:8pt;color:#555}
-.fa-sum{display:flex;justify-content:space-between;align-items:flex-start;gap:6mm}.fa-qr{display:flex;align-items:flex-end;gap:2mm}.fa-qr svg{width:25mm;height:25mm;display:block}.fa-tot{text-align:right}.fa-big{font-size:17pt;font-weight:700;line-height:1.1}
+.fa-sum{display:flex;justify-content:space-between;align-items:flex-start;gap:6mm}.fa-qrbox{position:relative;border:1px solid #111;padding:2.5mm 2.5mm 4mm}.fa-qrbox span{position:absolute;left:2mm;bottom:-2.2mm;background:#fff;padding:0 1.2mm;font-weight:700;font-size:9pt;line-height:1}.fa-qr svg{width:24mm;height:24mm;display:block}.fa-tot{text-align:right}.fa-big{font-size:17pt;font-weight:700;line-height:1.1}
 .fa-paid{display:inline-block;margin-top:1.5mm;border:2px solid #1f7a3a;color:#1f7a3a;font-weight:700;padding:.8mm 3mm;border-radius:2mm;transform:rotate(-2deg)}
 .fa-sig{margin-top:auto;display:grid;grid-template-columns:1fr 1fr;gap:20mm;padding-bottom:3mm}.fa-sig div{display:flex;flex-direction:column;font-size:8.5pt;color:#555}.fa-sig span{border-bottom:1px solid #111;height:9mm;margin-bottom:1mm}
 .ritems{margin:4px 0 8px}.ritem{display:flex;align-items:center;gap:10px;padding:8px 12px;border-top:1px solid var(--line)}.ritem:first-child{border-top:0}.ritem .name{flex:1;color:var(--ink)}
@@ -304,6 +311,7 @@ input[type=checkbox]{width:18px;height:18px;accent-color:var(--brand-ink);flex:n
     <div class="title"><h1 id="appName">Evidence doučování</h1><p>SEA-l · děti, kurzy, učitelé, platby a výdaje</p></div>
     <button class="sync" id="syncBadge" title="Stav ukládání"><i></i><span id="syncText">Uloženo v prohlížeči</span></button>
   </div>
+  <div class="stagebar" id="stageBar" role="group" aria-label="Stupeň"><button type="button" data-stage="1">1. stupeň</button><button type="button" data-stage="2">2. stupeň</button><span class="stagenote">Přehled a výdaje jsou společné pro oba stupně</span></div>
   <nav aria-label="Hlavní">
     <a href="#prehled" data-v="prehled">Přehled</a>
     <a href="#dochazka" data-v="dochazka">Docházka</a>
@@ -354,7 +362,7 @@ const mins = t => { const [h,m] = String(t||"").split(":").map(Number); return (
 const hoursOf = c => Math.max(0, (mins(c.end) - mins(c.start)) / 60);
 const num = v => v === "" || v === null || v === undefined ? null : Number(v);
 
-const U = { view:"prehled", ym:todayYm, date:todayStr, q:"", group:"", status:"aktivni", course:"", payFilter:"", payQ:"", extraCourse:"", expScope:"m", expCat:"", logF:"" };
+const U = { stage: (() => { try { return Number(localStorage.getItem("evStage")) === 2 ? 2 : 1; } catch (e) { return 1; } })(), view:"prehled", ym:todayYm, date:todayStr, q:"", group:"", status:"aktivni", course:"", payFilter:"", payQ:"", extraCourse:"", expScope:"m", expCat:"", logF:"" };
 let S = null;
 
 /* =========================================================
@@ -397,6 +405,24 @@ const byName = (a,b) => String(a.name||"").localeCompare(String(b.name||""), "cs
 const student = id => S.students.find(s => s.id === id);
 const teacher = id => S.teachers.find(t => t.id === id);
 const course = id => S.courses.find(c => c.id === id);
+/* ---------- 1. a 2. stupeň ---------- */
+const SCOPED_VIEWS = new Set(["deti","kurzy","dochazka","platby","ucitele"]);
+let NOSCOPE = false;
+const scoped = () => !NOSCOPE && SCOPED_VIEWS.has(U.view);
+const STAGES = [1, 2], stageName = n => `${n}. stupeň`;
+const cStage = c => Number(c && c.stage) || 1;
+const tStage = t => Number(t && t.stage) || 1;
+const kStage = s => { const c = (s.courses || []).map(course).find(Boolean); return c ? cStage(c) : (Number(s.stage) || 1); };
+const eStage = e => e.stage ? Number(e.stage) : (e.category === "Lektor" && e.teacherId && teacher(e.teacherId)) ? tStage(teacher(e.teacherId)) : 0;
+const inStage = (kind, x) => !scoped() || (kind === "c" ? cStage(x) : kind === "t" ? tStage(x) : kStage(x)) === U.stage;
+function scopeS(full, st){
+  const students = full.students.filter(x => kStage(x) === st), kids = new Set(students.map(x => x.id));
+  const courses = full.courses.filter(c => cStage(c) === st), cids = new Set(courses.map(c => c.id));
+  const attendance = {}; Object.entries(full.attendance).forEach(([d, recs]) => { const r = {}; Object.entries(recs).forEach(([cid, v]) => { if (cids.has(cid)) r[cid] = v; }); if (Object.keys(r).length) attendance[d] = r; });
+  return Object.assign({}, full, {students, courses, teachers: full.teachers.filter(t => tStage(t) === st), expenses: full.expenses.filter(e => eStage(e) === st),
+    receipts: full.receipts.filter(r => r.items.some(i => kids.has(i.sid))), attendance});
+}
+function withStage(st, fn){ const full = S; S = scopeS(full, st); try { return fn(); } finally { S = full; } }
 const tName = id => teacher(id)?.name || "bez učitele";
 const COLORS = [["","Bez barvy"],["#e2c21b","Žlutá"],["#7cc62a","Zelená"],["#22c99a","Mátová"],["#16bccf","Tyrkysová"],["#8b86ee","Fialová"],["#ef7d3c","Oranžová"]];
 const cT = c => (c && Array.isArray(c.teacherIds)) ? c.teacherIds : [];
@@ -405,7 +431,7 @@ const ccStyle = c => c && c.color ? ` style="--cc:${esc(c.color)}"` : "";
 const isActive = s => (s.status || "aktivni") !== "neaktivni";
 const enrolled = c => S.students.filter(s => isActive(s) && s.courses.includes(c.id)).sort(byName);
 const capOf = c => Number(c.capacity) > 0 ? Number(c.capacity) : 0;
-const coursesSorted = () => [...S.courses].sort((a,b) => ((a.days[0]||9) - (b.days[0]||9)) || String(a.start).localeCompare(String(b.start)) || ((a.order ?? 99) - (b.order ?? 99)) || byName(a,b));
+const coursesSorted = () => S.courses.filter(c => inStage("c", c)).sort((a,b) => ((a.days[0]||9) - (b.days[0]||9)) || String(a.start).localeCompare(String(b.start)) || ((a.order ?? 99) - (b.order ?? 99)) || byName(a,b));
 const daysText = c => c.days.length ? c.days.slice().sort().map(d => DAYS_SHORT[d-1]).join(", ") : "den nevyplněn";
 const timeText = c => c.start && c.end ? `${c.start}–${c.end}` : "čas nevyplněn";
 
@@ -706,7 +732,7 @@ let toastT;
 function toast(t){ const el = $("#toast"); el.textContent = t; el.classList.add("show"); clearTimeout(toastT); toastT = setTimeout(() => el.classList.remove("show"), 3800); }
 const monthNav = () => `<div class="monthnav"><button class="btn" data-ym="-1" aria-label="Předchozí měsíc">‹</button><strong>${ymLabel(U.ym)}</strong><button class="btn" data-ym="1" aria-label="Další měsíc">›</button></div>`;
 const groupOptions = (val, all) => `${all ? `<option value="">Všechny skupiny</option>` : `<option value="">bez skupiny</option>`}${S.settings.groups.map(g => `<option${g===val?" selected":""}>${esc(g)}</option>`).join("")}${val && !S.settings.groups.includes(val) ? `<option selected>${esc(val)}</option>` : ""}`;
-const teacherOptions = (val, emptyLabel) => `<option value="">${emptyLabel}</option>${[...S.teachers].sort(byName).filter(t => t.active !== false || t.id === val).map(t => `<option value="${t.id}"${t.id===val?" selected":""}>${esc(t.name)}</option>`).join("")}`;
+const teacherOptions = (val, emptyLabel) => `<option value="">${emptyLabel}</option>${[...S.teachers].sort(byName).filter(t => (t.active !== false && inStage("t", t)) || t.id === val).map(t => `<option value="${t.id}"${t.id===val?" selected":""}>${esc(t.name)}</option>`).join("")}`;
 const courseOptions = (val, emptyLabel) => `<option value="">${emptyLabel}</option>${coursesSorted().map(c => `<option value="${c.id}"${c.id===val?" selected":""}>${esc(c.name)}</option>`).join("")}`;
 function capBar(c){
   const n = enrolled(c).length, cap = capOf(c);
@@ -772,6 +798,7 @@ const VIEWS = {
       <div class="tile"><b>${kc(f.spent)}</b><span>výdaje</span></div>
       <div class="tile ${f.profit >= 0 ? "g" : "r"}"><b>${kc(f.profit)}</b><span>${f.profit >= 0 ? "zisk" : "ztráta"} (vybráno − výdaje)</span></div>
       <div class="tile r"><b>${nAbs}</b><span>neomluvených absencí · ${oAbs} omluvených</span></div></div>`;
+    h += stageTable(U.ym);
     const todo = [];
     if (debtors.length) todo.push(`<div class="row r-three"><span class="name">Nezaplaceno za ${ymLabel(U.ym).toLowerCase()}</span><span class="sub c-mid">${pl(debtors.length, "dítě", "děti", "dětí")}, chybí ${kc(debtors.reduce((a,s) => a + priceOf(s,U.ym) - paidOf(s,U.ym), 0))}</span><a class="btn small" href="#platby">Otevřít platby</a></div>`);
     if (miss.length) todo.push(`<div class="row r-three"><span class="name">Lekce bez docházky dětí</span><span class="sub c-mid">${miss.slice(0,4).map(m => `${dateLabel(m.date)} ${esc(m.course.name)}`).join(", ")}${miss.length > 4 ? ` a dalších ${miss.length-4}` : ""}</span><button class="btn small" data-goto-date="${miss[0].date}">Zapsat</button></div>`);
@@ -873,6 +900,7 @@ const VIEWS = {
     let h = `<div class="tiles"><div class="tile o"><b>${kc(f.received)}</b><span>vybráno od dětí</span></div>
       <div class="tile c"><b>${kc(f.spent)}</b><span>výdaje · z toho výplaty ${kc(f.expenses.filter(e => e.category === "Lektor").reduce((a,e) => a + (Number(e.amount)||0), 0))}</span></div>
       <div class="tile ${f.profit >= 0 ? "g" : "r"}"><b>${kc(f.profit)}</b><span>${f.profit >= 0 ? "zisk" : "ztráta"} (vybráno − výdaje)</span></div></div>`;
+    h += stageTable(U.ym);
     h += expenseSection(f);
     h += `<h2>Příjmy, výdaje a zisk za posledních 12 měsíců</h2>` + barChart([...Array(12)].map((_,i) => shiftYm(U.ym, i-11)));
     const yr = [...Array(12)].map((_,i) => shiftYm(U.ym, i-11)).map(m => ({m, ...monthFin(m)})).filter(x => x.received || x.spent || x.expected);
@@ -1002,7 +1030,8 @@ function paintNotice(){
 function render(){
   const keep = {}; let result = "";
   if (U.view === "nastaveni") { $$("#view form input").forEach(i => { if (i.id) keep[i.id] = i.value; }); result = $("#accResult") ? $("#accResult").innerHTML : ""; }
-  $("#view").innerHTML = VIEWS[U.view]();
+  if (scoped()) { const full = S; S = scopeS(full, U.stage); try { $("#view").innerHTML = VIEWS[U.view](); } finally { S = full; } }
+  else $("#view").innerHTML = VIEWS[U.view]();
   if (U.view === "nastaveni") {
     Object.entries(keep).forEach(([id, v]) => { const i = document.getElementById(id); if (i && v !== "") i.value = v; });
     if (result && $("#accResult")) { $("#accResult").innerHTML = result; const b = $("#accCopy"); const pre = $("#accResult pre"); if (b && pre) b.onclick = () => navigator.clipboard.writeText(pre.textContent).then(() => toast("Zkopírováno.")).catch(() => toast("Kopírování nejde, označ text ručně.")); }
@@ -1020,6 +1049,7 @@ function renderAll(){
   $$("nav a").forEach(a => a.setAttribute("aria-current", a.dataset.v === U.view ? "page" : "false"));
   { const cur = $(`nav a[data-v="${U.view}"]`), nav = $("nav"); if (cur && nav) nav.scrollLeft = Math.max(0, cur.offsetLeft - nav.offsetLeft - (nav.clientWidth - cur.offsetWidth) / 2); }
   $("#appName").textContent = S.settings.name || "Evidence doučování";
+  $$("#stageBar [data-stage]").forEach(b => b.setAttribute("aria-pressed", Number(b.dataset.stage) === U.stage)); $("#stageBar").classList.toggle("shared", !SCOPED_VIEWS.has(U.view));
   $("#tools").innerHTML = TOOLS[U.view](); render(); paintNotice(); paintSync();
 }
 function route(){ let h = location.hash.slice(1); if (h === "finance") { history.replaceState(null, "", "#platby"); h = "platby"; } U.view = VIEWS[h] ? h : "prehled"; renderAll(); window.scrollTo(0,0); }
@@ -1062,7 +1092,7 @@ function kidDlg(id){
     const data = { name, group:$("#k_group").value, status, from:toYm($("#k_from").value), inactiveFrom: status === "neaktivni" ? (toYm($("#k_inactive").value) || todayYm) : "",
       courses: $$("[name=kc]:checked").map(x => x.value), price: Number($("#k_price").value) || 0,
       parent:$("#k_parent").value.trim(), phone:$("#k_phone").value.trim(), email:$("#k_email").value.trim(), note:$("#k_note").value.trim() };
-    commit(D => { if (id) Object.assign(D.students.find(x => x.id === id), data); else D.students.push({id:uid(), ...data}); });
+    commit(D => { if (id) Object.assign(D.students.find(x => x.id === id), data); else D.students.push({id:uid(), stage:U.stage, ...data}); });
     closeDlg(); toast(id ? "Uloženo." : `${name} přidán(a).`);
   };
   $("#k_save").onclick = save; $("#f").onsubmit = e => { e.preventDefault(); save(); };
@@ -1072,12 +1102,13 @@ function kidDlg(id){
     Object.values(D.attendance).forEach(r => Object.values(r).forEach(x => { if (x.marks) delete x.marks[id]; })); }));
 }
 function courseDlg(id){
-  const c = id ? course(id) : {days:[], start:"14:00", end:"16:00", capacity:"", price:"", active:true, teacherIds:[], color:""};
+  const c = id ? course(id) : {days:[], start:"14:00", end:"16:00", capacity:"", price:"", active:true, teacherIds:[], color:"", stage:U.stage};
   if (!c) return;
   const kidsIn = id ? enrolled(c).map(s => s.id) : [];
   openDlg(`<h3 id="dlgTitle">${id ? "Upravit kurz" : "Přidat kurz"}</h3><form class="form" id="f" novalidate>
-    <label class="full">Název kurzu<input type="text" id="c_name" value="${esc(c.name||"")}" autocomplete="off" placeholder="Například Prvňáci, Čeština pro rodiče"></label>
-    <div class="full lbl">Učitelé<div class="inline" style="margin-top:4px">${[...S.teachers].sort(byName).filter(t => t.active !== false || cT(c).includes(t.id)).map(t => `<label><input type="checkbox" name="ct" value="${t.id}"${cT(c).includes(t.id) ? " checked" : ""}>${esc(t.name)}</label>`).join("") || `<span class="sub">Zatím žádní učitelé. Přidej je v záložce Učitelé.</span>`}</div></div>
+    <label>Název kurzu<input type="text" id="c_name" value="${esc(c.name||"")}" autocomplete="off" placeholder="Například Prvňáci, Čeština pro rodiče"></label>
+    <label>Stupeň<select id="c_stage">${STAGES.map(n => `<option value="${n}"${cStage(c) === n ? " selected" : ""}>${stageName(n)}</option>`).join("")}</select></label>
+    <div class="full lbl">Učitelé<div class="inline" style="margin-top:4px">${[...S.teachers].sort(byName).filter(t => (t.active !== false && tStage(t) === cStage(c)) || cT(c).includes(t.id)).map(t => `<label><input type="checkbox" name="ct" value="${t.id}"${cT(c).includes(t.id) ? " checked" : ""}>${esc(t.name)}</label>`).join("") || `<span class="sub">Zatím žádní učitelé. Přidej je v záložce Učitelé.</span>`}</div></div>
     <label>Místnost<input type="text" id="c_room" value="${esc(c.room||"")}" autocomplete="off"></label>
     <div class="lbl">Barva<div class="swatches" style="margin-top:6px">${COLORS.map(([v,l]) => `<label title="${l}"><input type="radio" name="cc" value="${v}"${(c.color||"") === v ? " checked" : ""}>${v ? `<i style="background:${v}"></i>` : l}</label>`).join("")}</div></div>
     <div class="full lbl">Dny v týdnu<div class="inline" style="margin-top:4px">${DAYS.map((d,i) => `<label><input type="checkbox" name="cd" value="${i+1}"${c.days.includes(i+1)?" checked":""}>${d}</label>`).join("")}</div></div>
@@ -1085,7 +1116,7 @@ function courseDlg(id){
     <label>Do<input type="time" id="c_end" value="${esc(c.end||"")}"></label>
     <label>Kapacita (míst)<input type="number" id="c_cap" min="0" step="1" inputmode="numeric" value="${esc(c.capacity ?? "")}" placeholder="neomezeno"></label>
     <label>Cena za měsíc (Kč)<input type="number" id="c_price" min="0" step="100" inputmode="numeric" value="${esc(c.price ?? "")}"></label>
-    <div class="full lbl">Děti v kurzu <span id="c_cnt"></span><div class="checks">${[...S.students].filter(s => isActive(s) || kidsIn.includes(s.id)).sort(byName).map(s => `<label><input type="checkbox" name="ck" value="${s.id}"${kidsIn.includes(s.id)?" checked":""}>${esc(s.name)} <span class="sub">${esc(s.group||"")}</span></label>`).join("") || `<span class="sub">Zatím žádné děti.</span>`}</div></div>
+    <div class="full lbl">Děti v kurzu <span id="c_cnt"></span><div class="checks">${[...S.students].filter(s => (isActive(s) && (kStage(s) === cStage(c) || !s.courses.length)) || kidsIn.includes(s.id)).sort(byName).map(s => `<label><input type="checkbox" name="ck" value="${s.id}"${kidsIn.includes(s.id)?" checked":""}>${esc(s.name)} <span class="sub">${esc(s.group||"")}</span></label>`).join("") || `<span class="sub">Zatím žádné děti.</span>`}</div></div>
     <label class="full"><span style="display:flex;gap:8px;align-items:center;color:var(--ink);font-weight:500"><input type="checkbox" id="c_active"${c.active !== false ? " checked" : ""}>Kurz běží (neaktivní kurz se nezobrazuje v docházce)</span></label>
     <label class="full">Poznámka<input type="text" id="c_note" value="${esc(c.note||"")}" autocomplete="off"></label>
   </form><p class="err" id="c_err"></p>
@@ -1100,7 +1131,7 @@ function courseDlg(id){
     const st = $("#c_start").value, en = $("#c_end").value;
     if (st && en && mins(en) <= mins(st)) { $("#c_err").textContent = "Konec lekce musí být po začátku."; return; }
     const data = { name, teacherIds:$$("[name=ct]:checked").map(x => x.value), color:($("[name=cc]:checked")||{}).value || "", room:$("#c_room").value.trim(), days:$$("[name=cd]:checked").map(x => Number(x.value)), start:st, end:en,
-      capacity: $("#c_cap").value === "" ? "" : cap, price: $("#c_price").value === "" ? "" : Number($("#c_price").value), active:$("#c_active").checked, note:$("#c_note").value.trim() };
+      capacity: $("#c_cap").value === "" ? "" : cap, price: $("#c_price").value === "" ? "" : Number($("#c_price").value), active:$("#c_active").checked, note:$("#c_note").value.trim(), stage:Number($("#c_stage").value) || 1 };
     const cid = id || uid();
     commit(D => { if (id) Object.assign(D.courses.find(x => x.id === id), data); else D.courses.push({id:cid, since:todayStr, ...data});
       D.students.forEach(s => { const want = kids.includes(s.id), has = s.courses.includes(cid);
@@ -1112,13 +1143,14 @@ function courseDlg(id){
     D.courses = D.courses.filter(x => x.id !== id); D.students.forEach(s => { s.courses = s.courses.filter(x => x !== id); }); }));
 }
 function teacherDlg(id){
-  const t = id ? teacher(id) : {active:true};
+  const t = id ? teacher(id) : {active:true, stage:U.stage};
   if (!t) return;
   openDlg(`<h3 id="dlgTitle">${id ? "Upravit učitele" : "Přidat učitele"}</h3><form class="form" id="f" novalidate>
     <label class="full">Jméno<input type="text" id="t_name" value="${esc(t.name||"")}" autocomplete="off"></label>
     <label>Telefon<input type="tel" id="t_phone" value="${esc(t.phone||"")}" autocomplete="off"></label>
     <label>E-mail<input type="email" id="t_email" value="${esc(t.email||"")}" autocomplete="off"></label>
     <label>Hodinová sazba (Kč)<input type="number" id="t_rate" min="0" step="10" inputmode="numeric" value="${esc(t.rate ?? "")}"></label>
+    <label>Stupeň<select id="t_stage">${STAGES.map(n => `<option value="${n}"${tStage(t) === n ? " selected" : ""}>${stageName(n)}</option>`).join("")}</select></label>
     <label>Stav<select id="t_active"><option value="1"${t.active !== false ? " selected" : ""}>Učí</option><option value="0"${t.active === false ? " selected" : ""}>Neučí</option></select></label>
     <label class="full">Poznámka<input type="text" id="t_note" value="${esc(t.note||"")}" autocomplete="off" placeholder="Například: smlouva DPP, číslo účtu najdeš v kanceláři"></label>
   </form><p class="err" id="t_err"></p>
@@ -1126,7 +1158,7 @@ function teacherDlg(id){
   $("#t_cancel").onclick = closeDlg;
   const save = () => {
     const name = $("#t_name").value.trim(); if (!name) { $("#t_err").textContent = "Vyplň jméno."; return; }
-    const data = { name, phone:$("#t_phone").value.trim(), email:$("#t_email").value.trim(), rate: $("#t_rate").value === "" ? "" : Number($("#t_rate").value), active:$("#t_active").value === "1", note:$("#t_note").value.trim() };
+    const data = { name, phone:$("#t_phone").value.trim(), email:$("#t_email").value.trim(), rate: $("#t_rate").value === "" ? "" : Number($("#t_rate").value), active:$("#t_active").value === "1", note:$("#t_note").value.trim(), stage:Number($("#t_stage").value) || 1 };
     commit(D => { if (id) Object.assign(D.teachers.find(x => x.id === id), data); else D.teachers.push({id:uid(), ...data}); });
     closeDlg(); toast(id ? "Uloženo." : `${name} přidán(a).`);
   };
@@ -1359,7 +1391,7 @@ function receiptDlg(id, sid){
   let kindTouched = !!ex, paidTouched = !!ex;
   const kidOpts = () => { const cur = new Set(R.items.map(i => i.sid)), first = student(R.items[0]?.sid);
     const sib = s => first && s.id !== first.id && ((first.parent && lc(s.parent) === lc(first.parent)) || (first.phone && String(s.phone||"").replace(/\D/g,"") === String(first.phone).replace(/\D/g,"")));
-    const rest = S.students.filter(s => !cur.has(s.id) && (s.status !== "neaktivni" || sib(s))).sort(byName), sibs = rest.filter(sib), others = rest.filter(s => !sib(s));
+    const rest = S.students.filter(s => !cur.has(s.id) && (s.status !== "neaktivni" || sib(s)) && (inStage("k", s) || sib(s))).sort(byName), sibs = rest.filter(sib), others = rest.filter(s => !sib(s));
     return `<option value="">${R.items.length ? "+ Přidat další dítě (sourozence)…" : "Vyber dítě…"}</option>${sibs.length ? `<optgroup label="Sourozenci">${sibs.map(s => `<option value="${s.id}">${esc(s.name)}</option>`).join("")}</optgroup>` : ""}<optgroup label="${sibs.length ? "Ostatní děti" : "Děti"}">${others.map(s => `<option value="${s.id}">${esc(s.name)}</option>`).join("")}</optgroup>`; };
   const chips = (key, vals, labels) => `<div class="chips">${vals.map((v, i) => `<button type="button" class="chip" data-rk="${key}" data-v="${esc(v)}" aria-pressed="${R[key].includes(v)}">${esc(labels ? labels[i] : v)}</button>`).join("")}</div>`;
   const total = () => R.items.reduce((a, i) => a + (Number(i.amount) || 0), 0);
@@ -1432,7 +1464,7 @@ function receiptDlg(id, sid){
 }
 function receiptList(ym){ return payTable(ym); }
 /* ---------- Faktury, platby a EET ---------- */
-const SUP_DEF = {name:"South East Asia - liaison, z.s.", addr:"Na Sídlišti III 411, 252 43 Průhonice", ico:"26650525", dic:"", acc:"", dph:false, due:14, note:"Spolek zapsaný ve spolkovém rejstříku vedeném Městským soudem v Praze, oddíl L, vložka 14305", issuer:""};
+const SUP_DEF = {name:"South East Asia - liaison, z.s.", addr:"Na Sídlišti III 411, 252 43 Průhonice", ico:"26650525", dic:"", acc:"2105343359/0800", dph:false, due:14, note:"Spolek zapsaný ve spolkovém rejstříku vedeném Městským soudem v Praze, oddíl L, vložka 14305", issuer:""};
 const sup = () => Object.assign({}, SUP_DEF, S.settings.supplier || {});
 const PAY_KIND = {hotove:"Hotově", prevod:"Na účet", qr:"Na účet", karta:"Kartou"};
 const isBank = m => m === "prevod" || m === "qr";
@@ -1480,7 +1512,7 @@ function invoiceHtml(r, tag){
         ${line("Úhrada", PAY_KIND[m] || "")}${line("Var. symbol", invVs(r.no))}${isBank(m) ? line("Účet", o.acc) : ""}</div>
     </div>
     <table class="fa-tab"><thead><tr><th>Položka</th><th>Období</th><th class="r">Částka</th></tr></thead><tbody>${rows}</tbody></table>
-    <div class="fa-sum"><div class="fa-qr">${qr ? `${qr}<div class="fa-sub">QR platba</div>` : ""}</div>
+    <div class="fa-sum"><div class="fa-qr">${qr ? `<div class="fa-qrbox">${qr}<span>QR Platba</span></div>` : ""}</div>
       <div class="fa-tot"><div class="fa-l">${paid ? "Celkem" : "Celkem k úhradě"}</div><div class="fa-big">${kc(total)}</div><div class="fa-sub">${esc(czWords(total))}</div>
         ${paidTxt ? `<div class="fa-paid">${esc(paidTxt)}</div>` : ""}</div></div>
     <div class="fa-sig"><div><span></span>Vystavil(a)${o.issuer ? ": " + esc(o.issuer) : ""}</div><div><span></span>Převzal(a)</div></div>
@@ -1571,6 +1603,16 @@ async function exportLog(all){
   const wb = XLSX.utils.book_new(); XLSX.utils.book_append_sheet(wb, ws, "Platby a EET");
   XLSX.writeFile(wb, `Platby_EET_${all ? "vse" : U.ym}.xlsx`);
 }
+function stageTable(ym){
+  const tot = monthFin(ym), rows = STAGES.map(st => withStage(st, () => { const f = monthFin(ym); return {st, kids:S.students.filter(isActive).length, rec:f.received, exp:f.expected, spent:f.spent}; }));
+  const shared = tot.spent - rows.reduce((a, r) => a + r.spent, 0);
+  const tr = (l, k, rec, exp, sp, res, cls = "") => `<tr class="${cls}"><td>${l}</td><td class="r">${k}</td><td class="r">${rec}</td><td class="r">${exp}</td><td class="r">${sp}</td><td class="r"><b>${res}</b></td></tr>`;
+  return `<h2>Podle stupňů za ${ymLabel(ym).toLowerCase()}</h2><div class="sheet scroll"><table class="grid stg-t"><thead><tr><th>Stupeň</th><th class="r">Aktivních dětí</th><th class="r">Vybráno</th><th class="r">Očekáváno</th><th class="r">Výdaje</th><th class="r">Výsledek</th></tr></thead><tbody>
+    ${rows.map(r => tr(stageName(r.st), r.kids, kc(r.rec), kc(r.exp), kc(r.spent), kc(r.rec - r.spent))).join("")}
+    ${tr("Společné výdaje", "", "", "", kc(shared), kc(-shared))}
+    ${tr("Celkem", rows.reduce((a, r) => a + r.kids, 0), kc(tot.received), kc(tot.expected), kc(tot.spent), kc(tot.profit), "tot")}</tbody></table></div>
+    <p class="hint">Příjmy se dělí podle stupně dítěte, výplaty podle stupně učitele. Ostatní výdaje patří ke stupni, který u nich vybereš, jinak jsou společné.</p>`;
+}
 function expenseSection(f){
   const ym = U.ym, sc = U.expScope;
   const inScope = e => { const m = expYm(e); if (sc === "m") return m === ym; if (sc === "y") return m > shiftYm(ym,-12) && m <= ym; return true; };
@@ -1588,7 +1630,7 @@ function expenseSection(f){
   h += `<div class="sheet"><div class="cats" id="fExpCat">${ranked.map(([c,v]) => `<button class="cat" data-v="${esc(c)}" aria-pressed="${U.expCat===c}" title="Ukázat jen ${esc(c)}"><span class="name">${esc(c)}</span><span class="track"><i style="width:${Math.max(2, Math.round(v/max*100))}%"></i></span><b>${kc(v)}</b></button>`).join("")}</div></div>`;
   h += `<p class="hint">${U.expCat ? `Zobrazeno jen: <b>${esc(U.expCat)}</b>. <button class="btn small" id="expCatAll">Ukázat všechny kategorie</button>` : "Klikni na kategorii a uvidíš jen její výdaje."}</p>`;
   h += `<div class="sheet">${outs.map(e => `<div class="row click r-exp" data-exp="${e.id}" tabindex="0" role="button">
-        <span class="num">${e.date ? dl(e.date) : "—"}</span><span><span class="pill tag">${esc(e.category || "Jiné")}</span>${e.auto ? ` <span class="pill warn">auto</span>` : ""}</span>
+        <span class="num">${e.date ? dl(e.date) : "—"}</span><span><span class="pill tag">${esc(e.category || "Jiné")}</span>${e.auto ? ` <span class="pill warn">auto</span>` : ""}<span class="stg">${eStage(e) ? stageName(eStage(e)) : "společné"}</span></span>
         <span class="sub c-note">${esc([e.teacherId ? tName(e.teacherId) : "", e.note].filter(Boolean).join(" · "))}</span><span class="money name">${kc(e.amount)}</span></div>`).join("")}
       <div class="exp-total"><span>Celkem${U.expCat ? ` · ${esc(U.expCat)}` : ""} (${pl(outs.length, "položka", "položky", "položek")})</span><span>${kc(sum)}</span></div></div>`;
   return h;
@@ -1601,16 +1643,17 @@ function expenseDlg(id, preset){
     <label>Částka (Kč)<input type="number" id="e_amount" min="0" step="1" inputmode="numeric" value="${esc(e.amount ?? "")}"></label>
     <label>Kategorie<input type="text" id="e_cat" list="e_cats" value="${esc(e.category||"")}" placeholder="Vyber nebo napiš vlastní" autocomplete="off"><datalist id="e_cats">${expCats().map(c => `<option value="${esc(c)}">`).join("")}</datalist></label>
     <label id="e_tl">Učitel<select id="e_teacher">${teacherOptions(e.teacherId, "—")}</select></label>
+    <label id="e_sl">Patří k<select id="e_stage"><option value="">Společné pro oba stupně</option>${STAGES.map(n => `<option value="${n}"${Number(e.stage) === n ? " selected" : ""}>${stageName(n)}</option>`).join("")}</select></label>
     <label class="full">Co to bylo<input type="text" id="e_note" value="${esc(e.note||"")}" placeholder="např. Dekorace do třídy – IKEA" autocomplete="off"></label>
   </form><p class="err" id="e_err"></p>
   <div class="actions">${id ? `<button class="btn danger left" id="e_del">Smazat</button>` : ""}<button class="btn" id="e_cancel">Zrušit</button><button class="btn primary" id="e_save">Uložit</button></div>`, "#e_amount");
-  const tv = () => { $("#e_tl").style.display = $("#e_cat").value === "Lektor" ? "" : "none"; }; $("#e_cat").oninput = tv; tv();
+  const tv = () => { const l = $("#e_cat").value === "Lektor"; $("#e_tl").style.display = l ? "" : "none"; $("#e_sl").style.display = l ? "none" : ""; }; $("#e_cat").oninput = tv; tv();
   $("#e_cancel").onclick = closeDlg;
   const save = () => {
     const amount = Number($("#e_amount").value); if (!$("#e_date").value) { $("#e_err").textContent = "Vyplň datum."; return; }
     if (!(amount > 0)) { $("#e_err").textContent = "Vyplň částku."; return; }
     const cat = $("#e_cat").value.trim().replace(/\s+/g, " "); if (!cat) { $("#e_err").textContent = "Vyber nebo napiš kategorii."; return; }
-    const data = { date:$("#e_date").value, amount, category:cat, teacherId: cat === "Lektor" ? $("#e_teacher").value : "", note:$("#e_note").value.trim(), forYm: cat === "Lektor" ? (e.forYm || "") : "" };
+    const data = { date:$("#e_date").value, amount, category:cat, teacherId: cat === "Lektor" ? $("#e_teacher").value : "", note:$("#e_note").value.trim(), forYm: cat === "Lektor" ? (e.forYm || "") : "", stage: cat === "Lektor" ? "" : (Number($("#e_stage").value) || "") };
     commit(D => { if (id) Object.assign(D.expenses.find(x => x.id === id), data); else D.expenses.push({id:uid(), ...data}); });
     closeDlg(); toast("Výdaj uložen.");
   };
@@ -1845,7 +1888,8 @@ async function importExcel(file){
   $("#x_no").onclick = closeDlg;
   $("#x_ok").onclick = () => { closeDlg(); const keep = {demo:S.demo}; commit(D => { Object.keys(D).forEach(k => delete D[k]); Object.assign(D, normalize(draft)); D.demo = keep.demo; }); renderAll(); toast("Excel nahrán."); };
 }
-async function exportExcel(){
+async function exportExcel(){ NOSCOPE = true; try { return await exportExcel0(); } finally { NOSCOPE = false; } }
+async function exportExcel0(){
   let X; try { X = await loadXLSX(); } catch(e) { toast(e.message); return; }
   const wb = X.utils.book_new();
   const add = (name, header, rows, widths) => {
@@ -2082,6 +2126,7 @@ document.addEventListener("click", e => {
   if (t.dataset.allp) { const c = course(t.dataset.allp), r = (S.attendance[U.date]||{})[c.id] || {};
     return commit(D => { const day = D.attendance[U.date] || (D.attendance[U.date] = {}), rec = day[c.id] || (day[c.id] = {marks:{}, note:"", teacherIds:[...cT(c)]});
       enrolled(c).forEach(s => { if (!(r.marks||{})[s.id]) rec.marks[s.id] = "P"; }); }); }
+  if (t.dataset.stage) { U.stage = Number(t.dataset.stage); try { localStorage.setItem("evStage", U.stage); } catch (e) {} U.course = ""; U.group = ""; U.extraCourse = ""; return renderAll(); }
   if (t.dataset.logeet) return eetDlg(t.dataset.logeet);
   if (t.dataset.logpaid) return confirmPayDlg(t.dataset.logpaid);
   if (t.closest("#fLog") && t.dataset.v !== undefined) { U.logF = t.dataset.v; return render(); }
